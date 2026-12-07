@@ -90,6 +90,7 @@ var routines=[],ri=0,R=null,newOpen=false,rdelC=false,cpC=false;
 function legacy(o){return{id:"r1",name:"My routine",start:o.start||key(clock()),end:o.end||key(add(clock(),89)),acts:(o.acts&&o.acts.length)?o.acts:defaults()}}
 try{var L=JSON.parse(localStorage.getItem(KEY)||"null");if(L&&L.routines){data=str(L.days);routines=L.routines}}catch(e){data={}}
 if(!routines.length)routines=[legacy({})];
+norm();
 function persist(){var p=payload();try{localStorage.setItem(KEY,JSON.stringify(p))}catch(e){}
  if(store){store.set(p).then(function(){setSync(true)},function(){setSync(false)})}}
 function snapJ(){return JSON.stringify({d:data,r:routines})}
@@ -105,7 +106,9 @@ function fromKey(k){var q=k.split("-");return new Date(+q[0],+q[1]-1,+q[2])}
 function add(d,n){return new Date(d.getFullYear(),d.getMonth(),d.getDate()+n)}
 function clock(){var n=new Date();return new Date(n.getFullYear(),n.getMonth(),n.getDate())}
 function st(a,d){if(a.days[d.getDay()])return"on";return a.off==="opt"?"opt":(a.off==="rest"?"rest":"hide")}
-function tk(d){return data[key(d)]||[]}
+function dk(d){return R.id+"|"+key(d)}
+function tk(d){return data[dk(d)]||[]}
+function norm(){var f=routines[0].id;Object.keys(data).forEach(function(k){if(k.indexOf("|")<0){var nk=f+"|"+k;data[nk]=(data[nk]||[]).concat(data[k]);delete data[k]}})}
 function active(d){return acts.filter(function(a){var x=st(a,d);return x==="on"||x==="opt"})}
 function done(d){var t=tk(d);return active(d).filter(function(a){return t.indexOf(a.id)>=0})}
 function counted(d){var t=tk(d),c=clock();return active(d).filter(function(a){var k=t.indexOf(a.id)>=0;if(a.nx&&d>=c&&!k)return false;return st(a,d)==="on"||k})}
@@ -126,9 +129,9 @@ function calc(){START=fromKey(R.start);END=fromKey(R.end);DAYS=Math.round((END-S
 function setRange(s,e){R.start=key(s);R.end=key(e);calc();sm=null}
 function pickR(i,reset){ri=i;R=routines[i];acts=R.acts;calc();if(reset){sm=null;fixCur()}else if(cur<START||cur>END)fixCur()}
 function autoIdx(){var k=-1;routines.forEach(function(r,x){if(fromKey(r.start)<=today&&today<=fromKey(r.end))k=x});if(k>=0)return k;var best=-1;routines.forEach(function(r,x){if(fromKey(r.start)>today&&(best<0||fromKey(r.start)<fromKey(routines[best].start)))best=x});return best>=0?best:routines.length-1}
-function overlap(s,e){for(var i=0;i<routines.length;i++){if(i===ri)continue;if(s<=fromKey(routines[i].end)&&e>=fromKey(routines[i].start))return routines[i].name}return null}
+function overlap(){return null}
 function nextFree(){var m=START;routines.forEach(function(r){var e=fromKey(r.end);if(e>m)m=e});return add(m,1)}
-function addRoutine(name,src){var st=nextFree(),en=add(st,364);routines.push({id:"r"+Date.now(),name:name,start:key(st),end:key(en),acts:src>=0?JSON.parse(JSON.stringify(routines[src].acts)):[]});pickR(routines.length-1,true);calM=new Date(st.getFullYear(),st.getMonth(),1);pick="s";newOpen=false;save();renderEd();render()}
+function addRoutine(name,src,st0){var st=st0||nextFree(),en=add(st,364);routines.push({id:"r"+Date.now(),name:name,start:key(st),end:key(en),acts:src>=0?JSON.parse(JSON.stringify(routines[src].acts)):[]});pickR(routines.length-1,true);calM=new Date(st.getFullYear(),st.getMonth(),1);pick="s";newOpen=false;save();renderEd();render()}
 function fixCur(){cur=today<START?START:(today>END?END:today)}
 function iso(d){return d.getFullYear()+"-"+("0"+(d.getMonth()+1)).slice(-2)+"-"+("0"+d.getDate()).slice(-2)}
 function fromIso(v){var q=String(v).split("-");return new Date(+q[0],+q[1]-1,+q[2])}
@@ -215,7 +218,7 @@ $("ed").addEventListener("click",function(e){var t=e.target.closest("button");if
  if(t.dataset.r!==undefined){pickR(+t.dataset.r,true);calM=new Date(START.getFullYear(),START.getMonth(),1);pick="s";delC=-1;renderEd();render();return}
  if(t.id==="rquick"){addRoutine(R.name+" (copy)",ri);return}
  if(t.id==="rnew"){newOpen=!newOpen;renderEd();return}
- if(t.id==="rcreate"){addRoutine(($("nname").value||"New routine").trim(),+$("nsrc").value);return}
+ if(t.id==="rcreate"){addRoutine(($("nname").value||"New routine").trim(),+$("nsrc").value,clock());return}
  if(t.id==="rcopy"){if(!cpC){cpC=true;renderEd();return}var sr=routines[+$("csrc").value];if(sr){R.acts=JSON.parse(JSON.stringify(sr.acts));acts=R.acts}cpC=false;edit();return}
  if(t.id==="rdel"){if(!rdelC){rdelC=true;renderEd();return}routines.splice(ri,1);rdelC=false;pickR(Math.min(ri,routines.length-1),true);calM=new Date(START.getFullYear(),START.getMonth(),1);save();renderEd();render();return}
  if(t.id==="cprev"){calM=new Date(calM.getFullYear(),calM.getMonth()-1,1);renderCal();return}
@@ -238,7 +241,7 @@ $("ed").addEventListener("input",function(e){var t=e.target;if(t.id==="rname"){R
  save(true);render()});
 $("list").onclick=function(e){var b=e.target.closest(".task");if(!b||b.dataset.i===undefined||b.disabled)return;
  var a=acts.filter(function(x){return x.id===b.dataset.i})[0];if(!a)return;var dd=b.dataset.d?fromKey(b.dataset.d):cur;if(!editable(a,dd))return;
- var k=key(dd),t=(data[k]||[]).slice(),x=t.indexOf(a.id);
+ var k=dk(dd),t=(data[k]||[]).slice(),x=t.indexOf(a.id);
  if(x>=0)t.splice(x,1);else t.push(a.id);data[k]=t;save();render()};
 $("mtabs").onclick=function(e){var b=e.target.closest("button");if(!b)return;sm=+b.dataset.m;renderMonth()};
 $("undo").onclick=undoAct;$("redo").onclick=redoAct;
@@ -252,7 +255,7 @@ setSync(false);render();
  var id=await u.id();if(!id)return;
  var ref=db.collection("data/users/"+id).doc("log"),first=true;
  ref.onSnapshot(function(s){
-  if(s.exists&&s.data()&&s.data().days){var sd=s.data();data=str(sd.v>=3?sd.days:migrate(sd.days));var id0=R.id;routines=(sd.routines&&sd.routines.length)?sd.routines:[legacy(sd)];var k0=0;routines.forEach(function(r,x){if(r.id===id0)k0=x});pickR(k0);lastSnap=snapJ();
+  if(s.exists&&s.data()&&s.data().days){var sd=s.data();data=str(sd.v>=3?sd.days:migrate(sd.days));var id0=R.id;routines=(sd.routines&&sd.routines.length)?sd.routines:[legacy(sd)];var k0=0;routines.forEach(function(r,x){if(r.id===id0)k0=x});norm();pickR(k0);lastSnap=snapJ();
    try{localStorage.setItem(KEY,JSON.stringify(payload()))}catch(e){}
    if(sd.v!==5)ref.set(payload()).catch(function(){})}
   else if(first&&Object.keys(data).length){ref.set(payload()).catch(function(){})}
