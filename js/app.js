@@ -38,7 +38,7 @@ function renderToday() {
    <button class="btn sm" data-a="next" aria-label="Next day">›</button>${d !== t0 ? '<button class="btn sm" data-a="now">Today</button>' : ""}</div>
   <div class="card hero">${ring(p)}<div><h2 style="margin:0">${future ? "Locked until this day" : p === 100 && tasks.length ? "Perfect day! 🎉" : `${done} of ${tasks.length} done`}</h2>
    <p class="sub" style="margin:4px 0 12px">${tasks.length - done > 0 && !future ? `${tasks.length - done} pending` : "&nbsp;"}</p>
-   ${future ? "" : '<button class="btn sm bad" data-a="reset">Reset this day</button>'}</div></div>
+   ${future ? "" : `<button class="btn sm" data-a="undo" ${Store.canUndo() ? "" : "disabled"}>↶ Undo</button> <button class="btn sm bad" data-a="reset">Reset this day</button>`}</div></div>
   ${tasks.length ? tasks.map(t => { const dn = Store.isDone(d, t.id);
     return `<button class="task${dn ? " done" : ""}${future ? " lock" : ""}" data-id="${esc(t.id)}" ${future ? "disabled" : ""}><span class="box">${dn ? "✓" : future ? "🔒" : ""}</span><span><span class="nm">${esc(t.name)}</span>
      <span class="meta">${t.time ? "⏰ " + fmtTime(t.time) : ""} ${chip(t.category)}</span>${t.notes ? `<div class="note">${esc(t.notes)}</div>` : ""}</span></button>`; }).join("")
@@ -156,6 +156,13 @@ document.addEventListener("click", e => {
     case "now": viewDate = todayStr(); return render();
     case "goTasks": return go("tasks");
     case "add": return taskForm();
+    case "undo":
+  if (Store.undo()) {
+    toast("Last action undone");
+  } else {
+    toast("Nothing to undo");
+  }
+  return;
     case "reset": return confirmBox("Reset this day?", "All ticks for this day will be cleared.", "Reset", () => { Store.resetDay(viewDate); toast("Day reset"); });
     case "export": { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([Store.exportJSON()], { type: "application/json" })); a.download = `daily-routine-backup-${todayStr()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); return toast("Backup downloaded"); }
     case "import": return $("#s-file").click();

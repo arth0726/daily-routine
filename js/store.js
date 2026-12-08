@@ -7,6 +7,8 @@ const Store = (() => {
   const uid = () => "t" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const listeners = [];
   let saveError = null;
+  const undoStack = [];
+ const MAX_UNDO = 50;
 
   const empty = () => ({ v: 1, settings: { name: "", theme: "system", weekStart: 1, streakMin: 80 }, tasks: [], log: {} });
   const task = (name, order, extra = {}) => Object.assign({ id: uid(), name, time: "", category: "General", days: [1,1,1,1,1,1,1], notes: "", order }, extra);
@@ -62,7 +64,39 @@ const Store = (() => {
     tasksFor: date => sorted(state.tasks.filter(t => active(t, date))),
     allTasks: () => state.tasks.slice().sort((a, b) => a.order - b.order),
     isDone: (date, id) => (state.log[date] || []).includes(id),
-    toggle(date, id) { const a = (state.log[date] || []).slice(), i = a.indexOf(id); i >= 0 ? a.splice(i, 1) : a.push(id); state.log[date] = a; save(); },
+       toggle(date, id) {
+      const previous = (state.log[date] || []).slice();
+
+      undoStack.push({ date, previous });
+
+      if (undoStack.length > MAX_UNDO) {
+        undoStack.shift();
+      }
+
+      const a = previous.slice();
+      const i = a.indexOf(id);
+
+      if (i >= 0) {
+        a.splice(i, 1);
+      } else {
+        a.push(id);
+      }
+
+      state.log[date] = a;
+      save();
+    },
+
+    undo() {
+      if (!undoStack.length) return false;
+
+      const last = undoStack.pop();
+      state.log[last.date] = last.previous;
+      save();
+
+      return true;
+    },
+
+    canUndo: () => undoStack.length > 0,
     resetDay(date) { delete state.log[date]; save(); },
     saveTask(t) {
       const name = (t.name || "").trim(); if (!name) throw new Error("Please enter a task name.");
