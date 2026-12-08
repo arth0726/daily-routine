@@ -1,0 +1,40 @@
+/* Analytics and streak maths. Pure functions over Store data; nothing here is stored or faked.
+   RULES
+   - A day's completion = ticked tasks / tasks scheduled that day. Days with no scheduled tasks are ignored.
+   - Tracking starts on the first day that has any tick. Earlier days are never counted as missed.
+   - Perfect day = 100%. A day "keeps the streak" if completion >= the streak threshold (Settings, default 80%).
+   - Current streak counts back from today. If today is still below the threshold it does not break the streak yet. */
+const Stats = (() => {
+  const today = () => Store.iso(new Date());
+  const add = (s, n) => { const d = Store.parseISO(s); d.setDate(d.getDate() + n); return Store.iso(d); };
+  const range = (a, b) => { const o = []; for (let d = a; d <= b; d = add(d, 1)) o.push(d); return o; };
+  const day = date => { const ts = Store.tasksFor(date), done = ts.filter(t => Store.isDone(date, t.id)).length; return { date, total: ts.length, done, pct: ts.length ? done / ts.length : null }; };
+  const start = () => { const l = Store.get().log, k = Object.keys(l).filter(x => l[x].length).sort(); return k[0] || null; };
+  const minPct = () => Store.get().settings.streakMin / 100;
+  const tracked = () => { const s = start(), t = today(); return s && s <= t ? range(s, t).map(day).filter(x => x.total) : []; };
+  const agg = list => { const done = list.reduce((a, x) => a + x.done, 0), total = list.reduce((a, x) => a + x.total, 0); return { done, total, pending: total - done, pct: total ? done / total : 0, days: list.length }; };
+  const between = (a, b) => { const s = start(); return s ? agg(range(a < s ? s : a, b > today() ? today() : b).map(day).filter(x => x.total)) : agg([]); };
+  const weekStart = date => add(date, -((Store.parseISO(date).getDay() - Store.get().settings.weekStart + 7) % 7));
+  const monthBounds = ym => { const [y, m] = ym.split("-").map(Number); return [`${ym}-01`, Store.iso(new Date(y, m, 0))]; };
+
+  function streaks() {
+    const list = tracked(), min = minPct(); let best = 0, run = 0, perfect = 0;
+    list.forEach(x => { if (x.pct === 1) perfect++; if (x.pct >= min) { run++; best = Math.max(best, run); } else run = 0; });
+    let cur = 0, i = list.length - 1; if (i >= 0 && list[i].date === today() && list[i].pct < min) i--;
+    for (; i >= 0 && list[i].pct >= min; i--) cur++;
+    const week = list.filter(x => x.date > add(today(), -7)); // last 7 days
+    return { current: cur, best, perfect, weekKept: week.filter(x => x.pct >= min).length, weekDays: week.length };
+  }
+  function weekdays() {
+    const sum = [0,0,0,0,0,0,0], n = [0,0,0,0,0,0,0];
+    tracked().forEach(x => { const g = Store.parseISO(x.date).getDay(); sum[g] += x.pct; n[g]++; });
+    const avg = sum.map((s, g) => (n[g] ? s / n[g] : null)); let best = -1;
+    avg.forEach((v, g) => { if (v !== null && (best < 0 || v > avg[best])) best = g; });
+    return { avg, best };
+  }
+  function overview() {
+    const list = tracked(), all = agg(list), t = today(), w = weekStart(t);
+    return { all, avg: list.length ? list.reduce((a, x) => a + x.pct, 0) / list.length : 0, week: between(w, add(w, 6)), month: between(...monthBounds(t.slice(0, 7))), streak: streaks(), weekdays: weekdays(), hasData: list.length > 0 };
+  }
+  return { today, add, range, day, start, minPct, between, weekStart, monthBounds, overview, tracked, streaks };
+})();

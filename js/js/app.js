@@ -64,6 +64,52 @@ function taskForm(id) {
   });
 }
 
+
+const pc = v => Math.round(v * 100) + "%";
+function barChart(items, opts = {}) {
+  const W = 480, H = 150, pad = 20, n = items.length, bw = (W - 8) / n, step = opts.step || 1;
+  const bars = items.map((it, i) => { const h = it.pct == null ? 0 : Math.max(2, it.pct * (H - pad - 6)), x = 4 + i * bw;
+    return `<rect class="bar ${it.pct >= 0.8 ? "hi" : it.pct < 0.5 && it.pct != null ? "lo" : ""}" x="${x + bw * 0.15}" y="${H - pad - h}" width="${bw * 0.7}" height="${h}" rx="3"><title>${esc(it.tip)}</title></rect>${i % step === 0 ? `<text x="${x + bw / 2}" y="${H - 4}" text-anchor="middle">${esc(it.label)}</text>` : ""}`; }).join("");
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(opts.label || "Chart")}"><line class="base" x1="0" x2="${W}" y1="${H - pad}" y2="${H - pad}"/>${bars}</svg>`;
+}
+const stat = (v, l, hl) => `<div class="stat${hl ? " hl" : ""}"><b>${v}</b><span>${l}</span></div>`;
+
+function renderAnalytics() {
+  const o = Stats.overview(), t = Stats.today();
+  if (!o.hasData) { $("#view").innerHTML = `<h1>Analytics</h1><p class="sub">Your progress, calculated from your saved ticks.</p><div class="card empty">No data yet.<br>Tick a few tasks on the Today page and your statistics will appear here.<br><br><button class="btn pri" data-a="goToday">Go to Today</button></div>`; return; }
+  const last7 = Stats.range(Stats.add(t, -6), t).map(d => { const x = Stats.day(d); return { label: DAYS[Store.parseISO(d).getDay()], pct: x.pct, tip: `${d}: ${x.total ? x.done + "/" + x.total + " tasks" : "no tasks"}` }; });
+  const [m0, m1] = Stats.monthBounds(t.slice(0, 7)), mon = Stats.range(m0, m1).map(d => { const x = Stats.day(d); return { label: String(+d.slice(8)), pct: d > t ? null : x.pct, tip: `${d}: ${d > t ? "upcoming" : x.total ? x.done + "/" + x.total + " tasks" : "no tasks"}` }; });
+  const wd = [1, 2, 3, 4, 5, 6, 0].map(g => ({ label: DAYS[g], pct: o.weekdays.avg[g], tip: `${DAYS[g]}: ${o.weekdays.avg[g] == null ? "no data" : pc(o.weekdays.avg[g]) + " average"}` }));
+  const s = o.streak;
+  $("#view").innerHTML = `<h1>Analytics</h1><p class="sub">Calculated from your saved ticks since ${Stats.start()}.</p>
+  <div class="stats">${stat(pc(o.week.pct), "This week", 1)}${stat(pc(o.month.pct), "This month", 1)}${stat(pc(o.all.pct), "All time", 1)}${stat(pc(o.avg), "Average daily productivity")}
+   ${stat(o.all.done, "Tasks completed")}${stat(o.all.pending, "Tasks pending / missed")}${stat(o.weekdays.best >= 0 ? DAYS[o.weekdays.best] : "–", "Best-performing day")}</div>
+  <div class="card"><h2>Streaks</h2><div class="stats" style="margin:0">${stat(s.current + " 🔥", "Current streak (days)")}${stat(s.best, "Longest streak (days)")}${stat(s.perfect, "Perfect days (100%)")}${stat(`${s.weekKept} / ${s.weekDays}`, "Weekly consistency (last 7 days)")}</div>
+   <p class="sub" style="margin:12px 0 0;font-size:13px">A day keeps your streak when you complete at least ${Store.get().settings.streakMin}% of its tasks. Days with no tasks are skipped. Today never breaks a streak until it is over. Change the threshold in Settings.</p></div>
+  <div class="card"><h2>Last 7 days</h2>${barChart(last7, { label: "Daily completion, last 7 days" })}</div>
+  <div class="card"><h2>This month</h2>${barChart(mon, { step: 5, label: "Daily completion this month" })}</div>
+  <div class="card"><h2>Consistency by weekday</h2>${barChart(wd, { label: "Average completion by weekday" })}</div>`;
+}
+
+let calMonth = todayStr().slice(0, 7), calSel = null;
+function dayClass(x, d, t, s) { if (d > t || !x.total) return d > t ? "" : "none"; if (x.pct === 1) return "perfect"; if (x.pct > 0) return "part"; return s && d >= s && d < t ? "miss" : "none"; }
+function renderCalendar() {
+  const [y, m] = calMonth.split("-").map(Number), t = todayStr(), s = Stats.start(), ws = Store.get().settings.weekStart;
+  const first = new Date(y, m - 1, 1), lead = (first.getDay() - ws + 7) % 7, dim = new Date(y, m, 0).getDate();
+  let cells = "".padEnd(0); for (let i = 0; i < lead; i++) cells += '<div class="cd pad"></div>';
+  for (let n = 1; n <= dim; n++) { const d = `${calMonth}-${String(n).padStart(2, "0")}`, x = Stats.day(d), cls = dayClass(x, d, t, s);
+    cells += `<button class="cd ${cls} ${d === t ? "today" : ""} ${d === calSel ? "sel" : ""}" data-day="${d}" aria-label="${d}: ${x.total ? pc(x.pct) : "no tasks"}">${n}<small>${x.total && d <= t && (s && d >= s) ? pc(x.pct) : ""}</small></button>`; }
+  const order = [0, 1, 2, 3, 4, 5, 6].map(i => (i + ws) % 7);
+  let detail = "";
+  if (calSel) { const ts = Store.tasksFor(calSel), x = Stats.day(calSel);
+    detail = `<div class="card"><h2>${nice(calSel)}</h2>${ts.length ? `<p class="sub" style="margin:0 0 8px">${x.done} of ${x.total} done (${pc(x.pct)})</p>${ts.map(k => `<div class="ro"><span>${Store.isDone(calSel, k.id) ? "✅" : "⬜"}</span><div class="g"><div class="nm">${esc(k.name)}</div><div class="meta">${k.time ? "⏰ " + fmtTime(k.time) : ""} ${chip(k.category)}</div></div></div>`).join("")}` : '<div class="empty" style="padding:10px">No tasks scheduled.</div>'}
+     <div class="acts"><button class="btn pri" data-a="openDay" data-d="${calSel}">${calSel > t ? "View day" : "Open in Today"}</button></div></div>`; }
+  $("#view").innerHTML = `<h1>Calendar</h1><p class="sub">Tap a date to see that day's routine.</p>
+  <div class="datebar"><button class="btn sm" data-a="mprev" aria-label="Previous month">‹</button><div class="t" style="text-align:center">${new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" })}</div><button class="btn sm" data-a="mnext" aria-label="Next month">›</button>${calMonth !== t.slice(0, 7) ? '<button class="btn sm" data-a="mnow">This month</button>' : ""}</div>
+  <div class="card"><div class="calh">${order.map(g => `<div>${DAYS[g]}</div>`).join("")}</div><div class="calg">${cells}</div>
+   <div class="legend"><span><i style="background:var(--ok)"></i>Perfect</span><span><i style="background:var(--warn)"></i>Partial</span><span><i style="background:var(--bad)"></i>Missed</span><span><i style="background:var(--line)"></i>No data</span></div></div>${detail}`;
+}
+
 function renderTasks() {
   const all = Store.allTasks();
   $("#view").innerHTML = `<h1>Tasks</h1><p class="sub">Your recurring activities. Tasks are shown by time on the Today page.</p>
@@ -78,6 +124,7 @@ function renderSettings() {
   $("#view").innerHTML = `<h1>Settings</h1><p class="sub">Everything is saved automatically in this browser.</p>
   <div class="card"><h2>Profile</h2><label for="s-name">Display name</label><input id="s-name" type="text" maxlength="30" value="${esc(s.name)}" placeholder="Your name"></div>
   <div class="card"><h2>Appearance</h2><div class="seg" data-k="theme">${["system", "light", "dark"].map(v => `<button data-v="${v}" class="${s.theme === v ? "on" : ""}">${v[0].toUpperCase() + v.slice(1)}</button>`).join("")}</div>
+   <label>Streak counts days with at least</label><div class="seg" data-k="streakMin">${[50, 80, 100].map(v => `<button data-v="${v}" class="${Number(s.streakMin) === v ? "on" : ""}">${v}%</button>`).join("")}</div>
    <label>Week starts on</label><div class="seg" data-k="weekStart">${[[1, "Monday"], [0, "Sunday"], [6, "Saturday"]].map(([v, n]) => `<button data-v="${v}" class="${Number(s.weekStart) === v ? "on" : ""}">${n}</button>`).join("")}</div></div>
   <div class="card"><h2>Backup &amp; restore</h2><p class="sub" style="margin-bottom:12px">Download your data as a JSON file, or restore a previous backup.</p>
    <button class="btn" data-a="export">⬇ Download backup</button> <button class="btn" data-a="import">⬆ Restore from file</button><input type="file" id="s-file" accept="application/json,.json" hidden></div>
@@ -87,7 +134,7 @@ function renderSettings() {
 
 function render() {
   document.querySelectorAll(".nav").forEach(b => b.classList.toggle("on", b.dataset.v === view));
-  ({ today: renderToday, tasks: renderTasks, settings: renderSettings })[view]();
+  ({ today: renderToday, analytics: renderAnalytics, calendar: renderCalendar, tasks: renderTasks, settings: renderSettings })[view]();
 }
 function go(v) { view = v; if (v === "today") viewDate = todayStr(); location.hash = v; render(); window.scrollTo(0, 0); $("#view").classList.add("anim"); setTimeout(() => $("#view").classList.remove("anim"), 500); }
 
@@ -97,8 +144,13 @@ document.addEventListener("click", e => {
   const d = b.dataset;
   if (d.id) { if (viewDate <= todayStr()) Store.toggle(viewDate, d.id); return; }
   if (d.up) return Store.move(d.up, -1); if (d.dn) return Store.move(d.dn, 1); if (d.edit) return taskForm(d.edit);
-  if (b.parentElement.dataset.k) { Store.setSettings({ [b.parentElement.dataset.k]: b.parentElement.dataset.k === "weekStart" ? Number(d.v) : d.v }); applyTheme(); return; }
+  if (b.parentElement.dataset.k) { Store.setSettings({ [b.parentElement.dataset.k]: b.parentElement.dataset.k === "theme" ? d.v : Number(d.v) }); applyTheme(); return; }
+  if (d.day) { calSel = d.day; return render(); }
   switch (d.a) {
+    case "goToday": return go("today");
+    case "mprev": case "mnext": { const [y, m] = calMonth.split("-").map(Number), n = new Date(y, m - 1 + (d.a === "mnext" ? 1 : -1), 1); calMonth = Store.iso(n).slice(0, 7); calSel = null; return render(); }
+    case "mnow": calMonth = todayStr().slice(0, 7); calSel = null; return render();
+    case "openDay": viewDate = d.d; view = "today"; location.hash = "today"; return render();
     case "prev": viewDate = addDays(viewDate, -1); return render();
     case "next": viewDate = addDays(viewDate, 1); return render();
     case "now": viewDate = todayStr(); return render();
@@ -120,5 +172,5 @@ document.addEventListener("input", e => { if (e.target.id === "s-name") Store.se
 
 Store.onChange(() => { applyTheme(); if (view !== "settings" || !document.activeElement || document.activeElement.id !== "s-name") render(); if (Store.error()) toast(Store.error()); });
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
-view = ["today", "tasks", "settings"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "today";
+view = ["today", "analytics", "calendar", "tasks", "settings"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "today";
 applyTheme(); render();

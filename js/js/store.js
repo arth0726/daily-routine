@@ -8,7 +8,7 @@ const Store = (() => {
   const listeners = [];
   let saveError = null;
 
-  const empty = () => ({ v: 1, settings: { name: "", theme: "system", weekStart: 1 }, tasks: [], log: {} });
+  const empty = () => ({ v: 1, settings: { name: "", theme: "system", weekStart: 1, streakMin: 80 }, tasks: [], log: {} });
   const task = (name, order, extra = {}) => Object.assign({ id: uid(), name, time: "", category: "General", days: [1,1,1,1,1,1,1], notes: "", order }, extra);
   const seed = () => { const s = empty(); s.tasks = ["Wake up early","Exercise","Hydration","No junk food","Skill development","Working on project","6 hours sleep"].map((n, i) => task(n, i)); return s; };
 
@@ -18,6 +18,7 @@ const Store = (() => {
     Object.assign(s.settings, o.settings || {});
     if (!["system","light","dark"].includes(s.settings.theme)) s.settings.theme = "system";
     if (![0,1,6].includes(Number(s.settings.weekStart))) s.settings.weekStart = 1;
+    if (![50,80,100].includes(Number(s.settings.streakMin))) s.settings.streakMin = 80;
     s.tasks = o.tasks.filter(t => t && typeof t.name === "string" && t.name.trim()).map((t, i) => ({
       id: String(t.id || uid()), name: t.name.trim().slice(0, 80), time: /^\d{2}:\d{2}$/.test(t.time) ? t.time : "",
       category: String(t.category || "General").slice(0, 30), notes: String(t.notes || "").slice(0, 300), order: Number.isFinite(t.order) ? t.order : i,
