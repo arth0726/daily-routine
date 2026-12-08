@@ -1,0 +1,81 @@
+/* Data layer: state, persistence (localStorage), migration, backup/restore. */
+const Store = (() => {
+  const KEY = "daily-routine-pro-v1", OLD_KEY = "daily-routine-default-v1";
+  const pad = n => String(n).padStart(2, "0");
+  const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const parseISO = s => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
+  const uid = () => "t" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const listeners = [];
+  let saveError = null;
+
+  const empty = () => ({ v: 1, settings: { name: "", theme: "system", weekStart: 1 }, tasks: [], log: {} });
+  const task = (name, order, extra = {}) => Object.assign({ id: uid(), name, time: "", category: "General", days: [1,1,1,1,1,1,1], notes: "", order }, extra);
+  const seed = () => { const s = empty(); s.tasks = ["Wake up early","Exercise","Hydration","No junk food","Skill development","Working on project","6 hours sleep"].map((n, i) => task(n, i)); return s; };
+
+  function validate(o) {
+    if (!o || typeof o !== "object" || !Array.isArray(o.tasks) || typeof o.log !== "object" || o.log === null) throw new Error("This file is not a valid Daily Routine backup.");
+    const s = empty();
+    Object.assign(s.settings, o.settings || {});
+    if (!["system","light","dark"].includes(s.settings.theme)) s.settings.theme = "system";
+    if (![0,1,6].includes(Number(s.settings.weekStart))) s.settings.weekStart = 1;
+    s.tasks = o.tasks.filter(t => t && typeof t.name === "string" && t.name.trim()).map((t, i) => ({
+      id: String(t.id || uid()), name: t.name.trim().slice(0, 80), time: /^\d{2}:\d{2}$/.test(t.time) ? t.time : "",
+      category: String(t.category || "General").slice(0, 30), notes: String(t.notes || "").slice(0, 300), order: Number.isFinite(t.order) ? t.order : i,
+      days: Array.isArray(t.days) && t.days.length === 7 ? t.days.map(x => (x ? 1 : 0)) : [1,1,1,1,1,1,1] }));
+    Object.keys(o.log).forEach(k => { if (/^\d{4}-\d{2}-\d{2}$/.test(k) && Array.isArray(o.log[k])) s.log[k] = o.log[k].map(String); });
+    return s;
+  }
+
+  // Carry over data from the previous single-page tracker (first routine only).
+  function migrateOld() {
+    try {
+      const o = JSON.parse(localStorage.getItem(OLD_KEY) || "null");
+      if (!o || !Array.isArray(o.routines) || !o.routines.length) return null;
+      const r = o.routines[0], s = empty();
+      s.tasks = r.acts.map((a, i) => task(a.name, i, { id: "m" + a.id, days: a.days.map(x => (x ? 1 : 0)), notes: String(a.sub || "").replace(/\n/g, " ") }));
+      Object.keys(o.days || {}).forEach(k => {
+        const p = k.split("|"); if (p[0] !== r.id) return;
+        const [y, m, d] = p[1].split("-").map(Number); s.log[`${y}-${pad(m)}-${pad(d)}`] = o.days[k].map(id => "m" + id);
+      });
+      return validate(s);
+    } catch (e) { console.warn("Migration skipped:", e); return null; }
+  }
+
+  function load() {
+    try { const raw = localStorage.getItem(KEY); if (raw) return validate(JSON.parse(raw)); } catch (e) { console.error("Saved data unreadable:", e); }
+    return migrateOld() || seed();
+  }
+  let state = load();
+
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(state)); saveError = null; }
+    catch (e) { saveError = "Could not save: browser storage is full or blocked. Download a backup."; console.error(e); }
+    listeners.forEach(f => f());
+  }
+  const sorted = a => a.slice().sort((x, y) => (x.time && y.time ? x.time.localeCompare(y.time) : x.time ? -1 : y.time ? 1 : x.order - y.order));
+  const active = (t, date) => t.days[parseISO(date).getDay()];
+
+  return {
+    iso, parseISO, uid,
+    get: () => state, error: () => saveError, onChange: f => listeners.push(f),
+    tasksFor: date => sorted(state.tasks.filter(t => active(t, date))),
+    allTasks: () => state.tasks.slice().sort((a, b) => a.order - b.order),
+    isDone: (date, id) => (state.log[date] || []).includes(id),
+    toggle(date, id) { const a = (state.log[date] || []).slice(), i = a.indexOf(id); i >= 0 ? a.splice(i, 1) : a.push(id); state.log[date] = a; save(); },
+    resetDay(date) { delete state.log[date]; save(); },
+    saveTask(t) {
+      const name = (t.name || "").trim(); if (!name) throw new Error("Please enter a task name.");
+      if (!t.days.some(Boolean)) throw new Error("Pick at least one day.");
+      const clean = { name: name.slice(0, 80), time: t.time || "", category: (t.category || "General").trim().slice(0, 30) || "General", days: t.days.map(x => (x ? 1 : 0)), notes: (t.notes || "").trim().slice(0, 300) };
+      if (t.id) Object.assign(state.tasks.find(x => x.id === t.id), clean);
+      else state.tasks.push(Object.assign({ id: uid(), order: state.tasks.length }, clean));
+      save();
+    },
+    deleteTask(id) { state.tasks = state.tasks.filter(t => t.id !== id); Object.keys(state.log).forEach(k => (state.log[k] = state.log[k].filter(x => x !== id))); save(); },
+    move(id, dir) { const a = Store.allTasks(), i = a.findIndex(t => t.id === id), j = i + dir; if (j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; a.forEach((t, k) => (t.order = k)); save(); },
+    setSettings(p) { Object.assign(state.settings, p); save(); },
+    exportJSON: () => JSON.stringify(Object.assign({ exportedAt: new Date().toISOString() }, state), null, 2),
+    importJSON(text) { let o; try { o = JSON.parse(text); } catch { throw new Error("That file is not valid JSON."); } state = validate(o); save(); },
+    resetAll() { state = seed(); save(); },
+  };
+})();
