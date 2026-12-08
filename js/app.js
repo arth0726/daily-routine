@@ -50,6 +50,7 @@ function taskForm(id) {
   modal(`<h2>${id ? "Edit task" : "New task"}</h2>
    <label for="f-name">Name</label><input id="f-name" type="text" maxlength="80" value="${esc(t.name)}" placeholder="e.g. Morning run">
    <label for="f-time">Time (optional)</label><input id="f-time" type="time" value="${esc(t.time)}">
+   <label class="ro" style="margin:12px 0 0;font-weight:500"><input type="checkbox" id="f-rem" ${t.remind ? "checked" : ""}> <span>Remind me at this time (needs a time, and reminders turned on in Settings)</span></label>
    <label for="f-cat">Category</label><input id="f-cat" type="text" list="cats" maxlength="30" value="${esc(t.category)}"><datalist id="cats">${CATS.map(c => `<option value="${c}">`).join("")}</datalist>
    <label>Repeat on</label><div class="days">${[1,2,3,4,5,6,0].map(g => `<button type="button" data-g="${g}" class="${days[g] ? "on" : ""}">${DAYS[g]}</button>`).join("")}</div>
    <label for="f-notes">Notes (optional)</label><textarea id="f-notes" rows="2" maxlength="300">${esc(t.notes)}</textarea>
@@ -58,7 +59,7 @@ function taskForm(id) {
   (m, close) => {
     m.querySelectorAll("[data-g]").forEach(b => b.onclick = () => { const g = +b.dataset.g; days[g] = days[g] ? 0 : 1; b.classList.toggle("on", !!days[g]); });
     m.querySelector("[data-x]").onclick = close;
-    m.querySelector("[data-ok]").onclick = () => { try { Store.saveTask({ id, name: m.querySelector("#f-name").value, time: m.querySelector("#f-time").value, category: m.querySelector("#f-cat").value, days, notes: m.querySelector("#f-notes").value }); close(); toast("Saved"); } catch (e) { m.querySelector("#f-err").textContent = e.message; } };
+    m.querySelector("[data-ok]").onclick = () => { try { Store.saveTask({ id, name: m.querySelector("#f-name").value, time: m.querySelector("#f-time").value, category: m.querySelector("#f-cat").value, remind: m.querySelector("#f-rem").checked, days, notes: m.querySelector("#f-notes").value }); close(); toast("Saved"); } catch (e) { m.querySelector("#f-err").textContent = e.message; } };
     const del = m.querySelector("[data-del]"); if (del) del.onclick = () => { close(); confirmBox("Delete task?", `"${t.name}" and its history will be removed.`, "Delete", () => { Store.deleteTask(id); toast("Deleted"); }); };
     m.querySelector("#f-name").focus();
   });
@@ -74,14 +75,26 @@ function barChart(items, opts = {}) {
 }
 const stat = (v, l, hl) => `<div class="stat${hl ? " hl" : ""}"><b>${v}</b><span>${l}</span></div>`;
 
+function reportsCard() {
+  return `<div class="card"><h2>Reports (PDF)</h2><p class="sub" style="margin:0 0 12px;font-size:13px">Download a professional report with your real statistics.</p>
+   <button class="btn" data-a="rep" data-r="daily">📄 Daily report</button> <button class="btn" data-a="rep" data-r="weekly">📅 Weekly report</button> <button class="btn" data-a="rep" data-r="monthly">🗓 Monthly report</button></div>`;
+}
+function reportModal(kind) {
+  const t = todayStr(), cfg = { daily: ["Daily report", "date", t, "Choose a day"], weekly: ["Weekly report", "date", t, "Choose any day in the week"], monthly: ["Monthly report", "month", t.slice(0, 7), "Choose a month"] }[kind];
+  modal(`<h2>${cfg[0]}</h2><label for="r-in">${cfg[3]}</label><input id="r-in" type="${cfg[1]}" value="${cfg[2]}"><div class="err" id="r-err"></div>
+   <div class="acts"><button class="btn" data-x>Cancel</button><button class="btn pri" data-ok>Download PDF</button></div>`,
+  (m, close) => { m.querySelector("[data-x]").onclick = close; m.querySelector("[data-ok]").onclick = () => {
+    const v = m.querySelector("#r-in").value; if (!v) { m.querySelector("#r-err").textContent = "Please choose a " + (kind === "monthly" ? "month." : "date."); return; }
+    try { Reports.download(Reports[kind](v)); close(); toast("Report downloaded"); } catch (e) { console.error(e); m.querySelector("#r-err").textContent = "Could not create the report: " + e.message; } }; });
+}
 function renderAnalytics() {
   const o = Stats.overview(), t = Stats.today();
-  if (!o.hasData) { $("#view").innerHTML = `<h1>Analytics</h1><p class="sub">Your progress, calculated from your saved ticks.</p><div class="card empty">No data yet.<br>Tick a few tasks on the Today page and your statistics will appear here.<br><br><button class="btn pri" data-a="goToday">Go to Today</button></div>`; return; }
+  if (!o.hasData) { $("#view").innerHTML = `<h1>Analytics</h1><p class="sub">Your progress, calculated from your saved ticks.</p><div class="card empty">No data yet.<br>Tick a few tasks on the Today page and your statistics will appear here.<br><br><button class="btn pri" data-a="goToday">Go to Today</button></div>${reportsCard()}`; return; }
   const last7 = Stats.range(Stats.add(t, -6), t).map(d => { const x = Stats.day(d); return { label: DAYS[Store.parseISO(d).getDay()], pct: x.pct, tip: `${d}: ${x.total ? x.done + "/" + x.total + " tasks" : "no tasks"}` }; });
   const [m0, m1] = Stats.monthBounds(t.slice(0, 7)), mon = Stats.range(m0, m1).map(d => { const x = Stats.day(d); return { label: String(+d.slice(8)), pct: d > t ? null : x.pct, tip: `${d}: ${d > t ? "upcoming" : x.total ? x.done + "/" + x.total + " tasks" : "no tasks"}` }; });
   const wd = [1, 2, 3, 4, 5, 6, 0].map(g => ({ label: DAYS[g], pct: o.weekdays.avg[g], tip: `${DAYS[g]}: ${o.weekdays.avg[g] == null ? "no data" : pc(o.weekdays.avg[g]) + " average"}` }));
   const s = o.streak;
-  $("#view").innerHTML = `<h1>Analytics</h1><p class="sub">Calculated from your saved ticks since ${Stats.start()}.</p>
+  $("#view").innerHTML = `<h1>Analytics</h1><p class="sub">Calculated from your saved ticks since ${Stats.start()}.</p>${reportsCard()}
   <div class="stats">${stat(pc(o.week.pct), "This week", 1)}${stat(pc(o.month.pct), "This month", 1)}${stat(pc(o.all.pct), "All time", 1)}${stat(pc(o.avg), "Average daily productivity")}
    ${stat(o.all.done, "Tasks completed")}${stat(o.all.pending, "Tasks pending / missed")}${stat(o.weekdays.best >= 0 ? DAYS[o.weekdays.best] : "–", "Best-performing day")}</div>
   <div class="card"><h2>Streaks</h2><div class="stats" style="margin:0">${stat(s.current + " 🔥", "Current streak (days)")}${stat(s.best, "Longest streak (days)")}${stat(s.perfect, "Perfect days (100%)")}${stat(`${s.weekKept} / ${s.weekDays}`, "Weekly consistency (last 7 days)")}</div>
@@ -158,7 +171,7 @@ function renderTasks() {
   const all = Store.allTasks();
   $("#view").innerHTML = `<h1>Tasks</h1><p class="sub">Your recurring activities. Tasks are shown by time on the Today page.</p>
   <div class="datebar"><div class="t">${all.length} task${all.length === 1 ? "" : "s"}</div><button class="btn" data-a="templates">Templates</button> <button class="btn pri" data-a="add">+ Add task</button></div>
-  <div class="card">${all.length ? all.map((t, i) => `<div class="row"><div class="g"><div class="nm">${esc(t.name)}</div><div class="meta">${t.time ? "⏰ " + fmtTime(t.time) : "No time"} ${chip(t.category)} · ${[1,2,3,4,5,6,0].filter(g => t.days[g]).map(g => DAYS[g]).join(" ")}</div>${t.notes ? `<div class="note">${esc(t.notes)}</div>` : ""}</div>
+  <div class="card">${all.length ? all.map((t, i) => `<div class="row"><div class="g"><div class="nm">${esc(t.name)}</div><div class="meta">${t.time ? "⏰ " + fmtTime(t.time) : "No time"} ${t.remind ? "🔔" : ""} ${chip(t.category)} · ${[1,2,3,4,5,6,0].filter(g => t.days[g]).map(g => DAYS[g]).join(" ")}</div>${t.notes ? `<div class="note">${esc(t.notes)}</div>` : ""}</div>
     <button class="btn sm" data-up="${esc(t.id)}" ${i === 0 ? "disabled" : ""} aria-label="Move up">↑</button><button class="btn sm" data-dn="${esc(t.id)}" ${i === all.length - 1 ? "disabled" : ""} aria-label="Move down">↓</button>
     <button class="btn sm" data-edit="${esc(t.id)}">Edit</button></div>`).join("") : '<div class="empty">No tasks yet. Add your first one.</div>'}</div>`;
 }
@@ -170,6 +183,10 @@ function renderSettings() {
   <div class="card"><h2>Appearance</h2><div class="seg" data-k="theme">${["system", "light", "dark"].map(v => `<button data-v="${v}" class="${s.theme === v ? "on" : ""}">${v[0].toUpperCase() + v.slice(1)}</button>`).join("")}</div>
    <label>Streak counts days with at least</label><div class="seg" data-k="streakMin">${[50, 80, 100].map(v => `<button data-v="${v}" class="${Number(s.streakMin) === v ? "on" : ""}">${v}%</button>`).join("")}</div>
    <label>Week starts on</label><div class="seg" data-k="weekStart">${[[1, "Monday"], [0, "Sunday"], [6, "Saturday"]].map(([v, n]) => `<button data-v="${v}" class="${Number(s.weekStart) === v ? "on" : ""}">${n}</button>`).join("")}</div></div>
+  <div class="card"><h2>Reminders</h2><p class="sub" style="margin:0 0 12px;font-size:13px">Get a browser notification for tasks that have a reminder. Notifications only appear while this app is open in a browser tab. Set a reminder when you add or edit a task.</p>
+   <p class="sub" style="margin:0 0 10px;font-size:13px">Status: <b>${!Reminders.supported() ? "not supported by this browser" : Reminders.perm() === "denied" ? "blocked in browser settings" : s.notify.enabled && Reminders.perm() === "granted" ? "on" : "off"}</b></p>
+   ${s.notify.enabled && Reminders.perm() === "granted" ? '<button class="btn" data-a="remOff">Turn off reminders</button>' : '<button class="btn pri" data-a="remOn">Turn on reminders</button>'} <button class="btn" data-a="remTest">Send test notification</button>
+   <label>Notify me</label><div class="seg" data-k="notifyLead">${[[0, "At the time"], [5, "5 min before"], [10, "10 min before"], [15, "15 min before"]].map(([v, n]) => `<button data-v="${v}" class="${s.notify.lead === v ? "on" : ""}">${n}</button>`).join("")}</div></div>
   <div class="card"><h2>Backup &amp; restore</h2><p class="sub" style="margin-bottom:12px">Download your data as a JSON file, or restore a previous backup.</p>
    <button class="btn" data-a="export">⬇ Download backup</button> <button class="btn" data-a="import">⬆ Restore from file</button><input type="file" id="s-file" accept="application/json,.json" hidden></div>
   <div class="card"><h2>Danger zone</h2><button class="btn bad" data-a="wipe">Reset all data</button> <a class="btn" href="classic.html" style="text-decoration:none;display:inline-block">Open classic version</a></div>
@@ -192,11 +209,16 @@ document.addEventListener("click", e => {
   const d = b.dataset;
   if (d.id) { if (viewDate <= todayStr()) Store.toggle(viewDate, d.id); return; }
   if (d.up) return Store.move(d.up, -1); if (d.dn) return Store.move(d.dn, 1); if (d.edit) return taskForm(d.edit);
+  if (b.parentElement.dataset.k === "notifyLead") { Reminders.setLead(d.v); return; }
   if (b.parentElement.dataset.k && b.parentElement.dataset.k !== "goalPick") { Store.setSettings({ [b.parentElement.dataset.k]: b.parentElement.dataset.k === "theme" ? d.v : Number(d.v) }); applyTheme(); return; }
   if (b.parentElement.dataset.k === "goalPick") { $("#g-t").value = d.v; return; }
   if (d.day) { calSel = d.day; return render(); }
   switch (d.a) {
     case "goToday": return go("today");
+    case "rep": return reportModal(d.r);
+    case "remOn": return Reminders.enable().then(r => { toast(r.ok ? "Reminders turned on" : r.msg); render(); });
+    case "remOff": Reminders.disable(); return toast("Reminders turned off");
+    case "remTest": return Reminders.perm() === "granted" ? Reminders.test().then(ok => toast(ok ? "Test notification sent" : "Could not show the notification")) : toast("Turn on reminders first");
     case "undo": return toast(Store.undo() ? "Last action undone" : "Nothing to undo");
     case "templates": return templatesModal();
     case "gprev": case "gnext": { const [y, m] = goalMonth.split("-").map(Number); goalMonth = Store.iso(new Date(y, m - 1 + (d.a === "gnext" ? 1 : -1), 1)).slice(0, 7); return render(); }
@@ -229,4 +251,4 @@ document.addEventListener("input", e => { if (e.target.id === "s-name") Store.se
 Store.onChange(() => { applyTheme(); if (view !== "settings" || !document.activeElement || document.activeElement.id !== "s-name") render(); if (Store.error()) toast(Store.error()); });
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
 view = ["today", "analytics", "calendar", "goals", "tasks", "settings"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "today";
-applyTheme(); render();
+applyTheme(); render(); Reminders.start();

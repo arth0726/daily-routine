@@ -9,7 +9,7 @@ const Store = (() => {
   let saveError = null;
   const undoStack = [], MAX_UNDO = 50;
 
-  const empty = () => ({ v: 1, settings: { name: "", theme: "system", weekStart: 1, streakMin: 80 }, tasks: [], log: {}, goals: {} });
+  const empty = () => ({ v: 1, settings: { name: "", theme: "system", weekStart: 1, streakMin: 80, notify: { enabled: false, lead: 0 } }, tasks: [], log: {}, goals: {} });
   const task = (name, order, extra = {}) => Object.assign({ id: uid(), name, time: "", category: "General", days: [1,1,1,1,1,1,1], notes: "", order }, extra);
   const seed = () => { const s = empty(); s.tasks = ["Wake up early","Exercise","Hydration","No junk food","Skill development","Working on project","6 hours sleep"].map((n, i) => task(n, i)); return s; };
 
@@ -20,9 +20,10 @@ const Store = (() => {
     if (!["system","light","dark"].includes(s.settings.theme)) s.settings.theme = "system";
     if (![0,1,6].includes(Number(s.settings.weekStart))) s.settings.weekStart = 1;
     if (![50,80,100].includes(Number(s.settings.streakMin))) s.settings.streakMin = 80;
+    const nf = Object.assign({ enabled: false, lead: 0 }, s.settings.notify || {}); nf.enabled = !!nf.enabled; nf.lead = [0,5,10,15].includes(Number(nf.lead)) ? Number(nf.lead) : 0; s.settings.notify = nf;
     s.tasks = o.tasks.filter(t => t && typeof t.name === "string" && t.name.trim()).map((t, i) => ({
       id: String(t.id || uid()), name: t.name.trim().slice(0, 80), time: /^\d{2}:\d{2}$/.test(t.time) ? t.time : "",
-      category: String(t.category || "General").slice(0, 30), notes: String(t.notes || "").slice(0, 300), order: Number.isFinite(t.order) ? t.order : i,
+      category: String(t.category || "General").slice(0, 30), notes: String(t.notes || "").slice(0, 300), remind: !!t.remind && /^\d{2}:\d{2}$/.test(t.time), order: Number.isFinite(t.order) ? t.order : i,
       days: Array.isArray(t.days) && t.days.length === 7 ? t.days.map(x => (x ? 1 : 0)) : [1,1,1,1,1,1,1] }));
     Object.keys(o.log).forEach(k => { if (/^\d{4}-\d{2}-\d{2}$/.test(k) && Array.isArray(o.log[k])) s.log[k] = o.log[k].map(String); });
     Object.entries(o.goals || {}).forEach(([k, v]) => { if (/^\d{4}-\d{2}$/.test(k) && Number.isFinite(+v) && +v >= 10 && +v <= 100) s.goals[k] = Math.round(+v); });
@@ -76,7 +77,8 @@ const Store = (() => {
     saveTask(t) {
       const name = (t.name || "").trim(); if (!name) throw new Error("Please enter a task name.");
       if (!t.days.some(Boolean)) throw new Error("Pick at least one day.");
-      const clean = { name: name.slice(0, 80), time: t.time || "", category: (t.category || "General").trim().slice(0, 30) || "General", days: t.days.map(x => (x ? 1 : 0)), notes: (t.notes || "").trim().slice(0, 300) };
+      if (t.remind && !t.time) throw new Error("Set a time to use a reminder.");
+      const clean = { name: name.slice(0, 80), time: t.time || "", category: (t.category || "General").trim().slice(0, 30) || "General", days: t.days.map(x => (x ? 1 : 0)), notes: (t.notes || "").trim().slice(0, 300), remind: !!t.remind };
       if (t.id) Object.assign(state.tasks.find(x => x.id === t.id), clean);
       else state.tasks.push(Object.assign({ id: uid(), order: state.tasks.length }, clean));
       save();
