@@ -2,21 +2,25 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Daily Routine Tracker</title>
-<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/style.css?v=4">
 </head><body>
+<script>window.addEventListener("error",function(e){var v=document.getElementById("view");if(v&&!v.innerHTML.trim()){v.innerHTML='<div class="card"><h2>Something went wrong</h2><p class="err"></p></div>';v.querySelector(".err").textContent=(e.message||"Unknown error")+(e.filename?" ("+e.filename.split("/").pop()+")":"")}});</script>
 <div class="app">
   <nav class="side" aria-label="Main">
     <div class="logo"><i>✓</i> Daily Routine</div>
     <button class="nav" data-v="today"><span class="ic">🏠</span>Today</button>
     <button class="nav" data-v="analytics"><span class="ic">📊</span>Analytics</button>
     <button class="nav" data-v="calendar"><span class="ic">📅</span>Calendar</button>
+    <button class="nav" data-v="goals"><span class="ic">🎯</span>Goals</button>
     <button class="nav" data-v="tasks"><span class="ic">📝</span>Tasks</button>
     <button class="nav" data-v="settings"><span class="ic">⚙️</span>Settings</button>
   </nav>
   <main id="view"></main>
 </div>
 <div id="layer"></div>
-<script src="js/store.js"></script>
-<script src="js/stats.js"></script>
-<script src="js/app.js"></script>
+<script src="js/store.js?v=4"></script>
+<script src="js/stats.js?v=4"></script>
+<script src="js/templates.js?v=4"></script>
+<script src="js/app.js?v=4"></script>
+<script>if(typeof Store==="undefined"||typeof Stats==="undefined"||typeof render==="undefined"){document.getElementById("view").innerHTML='<div class="card"><h2>Some files did not load</h2><p>Check that the <b>css</b> and <b>js</b> folders (style.css, store.js, stats.js, app.js) are uploaded to GitHub next to index.html, then hard refresh with Ctrl+Shift+R.</p></div>'}</script>
 </body></html>

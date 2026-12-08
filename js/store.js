@@ -7,10 +7,9 @@ const Store = (() => {
   const uid = () => "t" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const listeners = [];
   let saveError = null;
-  const undoStack = [];
- const MAX_UNDO = 50;
+  const undoStack = [], MAX_UNDO = 50;
 
-  const empty = () => ({ v: 1, settings: { name: "", theme: "system", weekStart: 1, streakMin: 80 }, tasks: [], log: {} });
+  const empty = () => ({ v: 1, settings: { name: "", theme: "system", weekStart: 1, streakMin: 80 }, tasks: [], log: {}, goals: {} });
   const task = (name, order, extra = {}) => Object.assign({ id: uid(), name, time: "", category: "General", days: [1,1,1,1,1,1,1], notes: "", order }, extra);
   const seed = () => { const s = empty(); s.tasks = ["Wake up early","Exercise","Hydration","No junk food","Skill development","Working on project","6 hours sleep"].map((n, i) => task(n, i)); return s; };
 
@@ -26,6 +25,7 @@ const Store = (() => {
       category: String(t.category || "General").slice(0, 30), notes: String(t.notes || "").slice(0, 300), order: Number.isFinite(t.order) ? t.order : i,
       days: Array.isArray(t.days) && t.days.length === 7 ? t.days.map(x => (x ? 1 : 0)) : [1,1,1,1,1,1,1] }));
     Object.keys(o.log).forEach(k => { if (/^\d{4}-\d{2}-\d{2}$/.test(k) && Array.isArray(o.log[k])) s.log[k] = o.log[k].map(String); });
+    Object.entries(o.goals || {}).forEach(([k, v]) => { if (/^\d{4}-\d{2}$/.test(k) && Number.isFinite(+v) && +v >= 10 && +v <= 100) s.goals[k] = Math.round(+v); });
     return s;
   }
 
@@ -64,38 +64,13 @@ const Store = (() => {
     tasksFor: date => sorted(state.tasks.filter(t => active(t, date))),
     allTasks: () => state.tasks.slice().sort((a, b) => a.order - b.order),
     isDone: (date, id) => (state.log[date] || []).includes(id),
-       toggle(date, id) {
+    toggle(date, id) {
       const previous = (state.log[date] || []).slice();
-
-      undoStack.push({ date, previous });
-
-      if (undoStack.length > MAX_UNDO) {
-        undoStack.shift();
-      }
-
-      const a = previous.slice();
-      const i = a.indexOf(id);
-
-      if (i >= 0) {
-        a.splice(i, 1);
-      } else {
-        a.push(id);
-      }
-
-      state.log[date] = a;
-      save();
+      undoStack.push({ date, previous }); if (undoStack.length > MAX_UNDO) undoStack.shift();
+      const a = previous.slice(), i = a.indexOf(id); i >= 0 ? a.splice(i, 1) : a.push(id);
+      state.log[date] = a; save();
     },
-
-    undo() {
-      if (!undoStack.length) return false;
-
-      const last = undoStack.pop();
-      state.log[last.date] = last.previous;
-      save();
-
-      return true;
-    },
-
+    undo() { if (!undoStack.length) return false; const last = undoStack.pop(); state.log[last.date] = last.previous; save(); return true; },
     canUndo: () => undoStack.length > 0,
     resetDay(date) { delete state.log[date]; save(); },
     saveTask(t) {
@@ -108,9 +83,19 @@ const Store = (() => {
     },
     deleteTask(id) { state.tasks = state.tasks.filter(t => t.id !== id); Object.keys(state.log).forEach(k => (state.log[k] = state.log[k].filter(x => x !== id))); save(); },
     move(id, dir) { const a = Store.allTasks(), i = a.findIndex(t => t.id === id), j = i + dir; if (j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; a.forEach((t, k) => (t.order = k)); save(); },
+    setGoal(ym, t) { t = Math.round(Number(t)); if (!Number.isFinite(t) || t < 10 || t > 100) throw new Error("Enter a target between 10 and 100."); state.goals[ym] = t; save(); },
+    clearGoal(ym) { delete state.goals[ym]; save(); },
+    goals: () => state.goals,
+    applyTemplate(list, mode) {
+      if (mode === "replace") state.tasks = [];
+      const have = new Set(state.tasks.map(t => t.name.toLowerCase())); let n = 0;
+      list.forEach(t => { const k = t.name.toLowerCase(); if (have.has(k)) return; have.add(k); n++;
+        state.tasks.push({ id: uid(), order: state.tasks.length, name: t.name, time: t.time || "", category: t.category || "General", days: (t.days || [1,1,1,1,1,1,1]).slice(), notes: t.notes || "" }); });
+      save(); return n;
+    },
     setSettings(p) { Object.assign(state.settings, p); save(); },
     exportJSON: () => JSON.stringify(Object.assign({ exportedAt: new Date().toISOString() }, state), null, 2),
-    importJSON(text) { let o; try { o = JSON.parse(text); } catch { throw new Error("That file is not valid JSON."); } state = validate(o); save(); },
-    resetAll() { state = seed(); save(); },
+    importJSON(text) { let o; try { o = JSON.parse(text); } catch { throw new Error("That file is not valid JSON."); } state = validate(o); undoStack.length = 0; save(); },
+    resetAll() { state = seed(); undoStack.length = 0; save(); },
   };
 })();

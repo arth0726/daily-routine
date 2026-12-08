@@ -110,10 +110,54 @@ function renderCalendar() {
    <div class="legend"><span><i style="background:var(--ok)"></i>Perfect</span><span><i style="background:var(--warn)"></i>Partial</span><span><i style="background:var(--bad)"></i>Missed</span><span><i style="background:var(--line)"></i>No data</span></div></div>${detail}`;
 }
 
+
+let goalMonth = todayStr().slice(0, 7);
+const monthName = ym => { const [y, m] = ym.split("-").map(Number); return new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" }); };
+function renderGoals() {
+  const g = Stats.goal(goalMonth), cur = goalMonth === todayStr().slice(0, 7);
+  let body;
+  if (!g) body = `<div class="card"><h2>Set a goal for ${monthName(goalMonth)}</h2><p class="sub" style="margin:0 0 12px">Pick the share of this month's scheduled tasks you want to complete.</p>
+    <div class="seg" data-k="goalPick">${[60, 70, 80, 90, 100].map(v => `<button data-v="${v}">${v}%</button>`).join("")}</div>
+    <label for="g-t">Or enter your own target (10-100)</label><input id="g-t" type="text" inputmode="numeric" maxlength="3" placeholder="e.g. 85"><div class="err" id="g-err"></div>
+    <div class="acts"><button class="btn pri" data-a="goalSave">Set goal</button></div></div>`;
+  else {
+    const msg = { achieved: ["🎉", "Goal achieved!", `You completed ${pc(g.pct)} of this month's tasks, above your ${g.target}% target. Fantastic consistency!`], on: ["💪", "You're on track", `Complete ${g.more} more task${g.more === 1 ? "" : "s"} (about ${(g.more / Math.max(g.daysLeft, 1)).toFixed(1)} per day) to reach ${g.target}%.`],
+      out: ["⚠️", "Out of reach this month", `You need ${g.more} more tasks but only ${g.left} are still scheduled. Aim for your best result and set a new goal next month.`], missed: ["📉", "Goal not reached", `You finished at ${pc(g.pct)} against a ${g.target}% target. A fresh month is a fresh start.`], none: ["ℹ️", "No tasks to measure", "There are no scheduled tasks in this period yet."] }[g.status];
+    const w = g.needed ? Math.min(100, Math.round(100 * g.done / g.needed)) : 0;
+    body = `<div class="card"><div class="hero"><div style="font-size:42px">${msg[0]}</div><div><h2 style="margin:0">${msg[1]}</h2><p class="sub" style="margin:4px 0 0">${msg[2]}</p></div></div>
+      <label>Progress toward ${g.target}% (${g.done} of ${g.needed} tasks needed)</label><div class="pbar"><i style="width:${w}%"></i></div></div>
+     <div class="stats">${stat(g.target + "%", "Target", 1)}${stat(pc(g.pct), "Completed so far")}${stat(g.more, "Tasks still needed")}${stat(g.left, "Tasks still scheduled")}${stat(cur ? g.daysLeft : 0, "Days remaining")}</div>
+     <div class="acts" style="justify-content:flex-start"><button class="btn" data-a="goalEdit">Change target</button><button class="btn bad" data-a="goalClear">Remove goal</button></div>`;
+  }
+  $("#view").innerHTML = `<h1>Monthly goals</h1><p class="sub">Progress counts every task scheduled in the month, from the day you started tracking.</p>
+  <div class="datebar"><button class="btn sm" data-a="gprev" aria-label="Previous month">‹</button><div class="t" style="text-align:center">${monthName(goalMonth)}</div><button class="btn sm" data-a="gnext" aria-label="Next month">›</button>${!cur ? '<button class="btn sm" data-a="gnow">This month</button>' : ""}</div>${body}`;
+}
+function templatesModal() {
+  modal(`<h2>Routine templates</h2><p class="sub" style="margin:0 0 12px">Pick a template, choose the tasks you want, then apply it.</p>${TEMPLATES.map(t => `<button class="task" data-tpl="${t.id}"><span style="font-size:24px">${t.icon}</span><span><span class="nm">${esc(t.name)}</span><span class="meta">${esc(t.desc)}</span></span></button>`).join("")}<div class="acts"><button class="btn" data-x>Close</button></div>`,
+    (m, close) => { m.querySelector("[data-x]").onclick = close; m.querySelectorAll("[data-tpl]").forEach(b => b.onclick = () => { close(); templatePreview(b.dataset.tpl); }); });
+}
+function templatePreview(id) {
+  const t = TEMPLATES.find(x => x.id === id);
+  modal(`<h2>${t.icon} ${esc(t.name)}</h2>${t.tasks.length ? `<p class="sub" style="margin:0 0 8px">Untick anything you don't want. You can edit every task afterwards.</p>${t.tasks.map((k, i) => `<label class="ro" style="margin:0;font-weight:500"><input type="checkbox" data-i="${i}" checked> <span class="g"><span class="nm">${esc(k.name)}</span><span class="meta">${k.time ? "⏰ " + fmtTime(k.time) : ""} ${chip(k.category || "General")}</span></span></label>`).join("")}
+    <label>How should it be applied?</label><div class="seg" data-mode><button class="on" data-m="add">Add to my tasks</button><button data-m="replace">Replace my tasks</button></div>` : '<p class="sub">This starts you with an empty list so you can build your own routine from scratch.</p><div class="seg" data-mode hidden><button class="on" data-m="replace"></button></div>'}
+   <div class="acts"><button class="btn" data-x>Cancel</button><button class="btn pri" data-ok>${t.tasks.length ? "Apply" : "Start empty"}</button></div>`,
+  (m, close) => {
+    let mode = t.tasks.length ? "add" : "replace";
+    m.querySelectorAll("[data-m]").forEach(b => b.onclick = () => { mode = b.dataset.m; m.querySelectorAll("[data-m]").forEach(x => x.classList.toggle("on", x === b)); });
+    m.querySelector("[data-x]").onclick = close;
+    m.querySelector("[data-ok]").onclick = () => {
+      const list = t.tasks.filter((_, i) => { const c = m.querySelector(`[data-i="${i}"]`); return c && c.checked; });
+      if (t.tasks.length && !list.length) return toast("Select at least one task");
+      const run = () => { const n = Store.applyTemplate(list, mode); close(); toast(n ? `${n} task${n === 1 ? "" : "s"} added` : "Nothing new to add"); go("tasks"); };
+      mode === "replace" ? (close(), confirmBox("Replace all tasks?", "Your current tasks will be removed. Past ticks for them will no longer count. Download a backup first if unsure.", "Replace", run)) : run();
+    };
+  });
+}
+
 function renderTasks() {
   const all = Store.allTasks();
   $("#view").innerHTML = `<h1>Tasks</h1><p class="sub">Your recurring activities. Tasks are shown by time on the Today page.</p>
-  <div class="datebar"><div class="t">${all.length} task${all.length === 1 ? "" : "s"}</div><button class="btn pri" data-a="add">+ Add task</button></div>
+  <div class="datebar"><div class="t">${all.length} task${all.length === 1 ? "" : "s"}</div><button class="btn" data-a="templates">Templates</button> <button class="btn pri" data-a="add">+ Add task</button></div>
   <div class="card">${all.length ? all.map((t, i) => `<div class="row"><div class="g"><div class="nm">${esc(t.name)}</div><div class="meta">${t.time ? "⏰ " + fmtTime(t.time) : "No time"} ${chip(t.category)} · ${[1,2,3,4,5,6,0].filter(g => t.days[g]).map(g => DAYS[g]).join(" ")}</div>${t.notes ? `<div class="note">${esc(t.notes)}</div>` : ""}</div>
     <button class="btn sm" data-up="${esc(t.id)}" ${i === 0 ? "disabled" : ""} aria-label="Move up">↑</button><button class="btn sm" data-dn="${esc(t.id)}" ${i === all.length - 1 ? "disabled" : ""} aria-label="Move down">↓</button>
     <button class="btn sm" data-edit="${esc(t.id)}">Edit</button></div>`).join("") : '<div class="empty">No tasks yet. Add your first one.</div>'}</div>`;
@@ -132,9 +176,13 @@ function renderSettings() {
   ${Store.error() ? `<div class="card err">${esc(Store.error())}</div>` : ""}`;
 }
 
-function render() {
+function renderInner() {
   document.querySelectorAll(".nav").forEach(b => b.classList.toggle("on", b.dataset.v === view));
-  ({ today: renderToday, analytics: renderAnalytics, calendar: renderCalendar, tasks: renderTasks, settings: renderSettings })[view]();
+  ({ today: renderToday, analytics: renderAnalytics, calendar: renderCalendar, goals: renderGoals, tasks: renderTasks, settings: renderSettings })[view]();
+}
+function render() {
+  try { renderInner(); }
+  catch (e) { console.error(e); $("#view").innerHTML = `<div class="card"><h2>Something went wrong</h2><p class="sub">${esc(e.message)}</p><p class="sub">Your data is still saved. You can download a backup, or reset if the problem continues.</p><button class="btn" data-a="export">Download backup</button> <button class="btn bad" data-a="wipe">Reset all data</button></div>`; }
 }
 function go(v) { view = v; if (v === "today") viewDate = todayStr(); location.hash = v; render(); window.scrollTo(0, 0); $("#view").classList.add("anim"); setTimeout(() => $("#view").classList.remove("anim"), 500); }
 
@@ -144,10 +192,18 @@ document.addEventListener("click", e => {
   const d = b.dataset;
   if (d.id) { if (viewDate <= todayStr()) Store.toggle(viewDate, d.id); return; }
   if (d.up) return Store.move(d.up, -1); if (d.dn) return Store.move(d.dn, 1); if (d.edit) return taskForm(d.edit);
-  if (b.parentElement.dataset.k) { Store.setSettings({ [b.parentElement.dataset.k]: b.parentElement.dataset.k === "theme" ? d.v : Number(d.v) }); applyTheme(); return; }
+  if (b.parentElement.dataset.k && b.parentElement.dataset.k !== "goalPick") { Store.setSettings({ [b.parentElement.dataset.k]: b.parentElement.dataset.k === "theme" ? d.v : Number(d.v) }); applyTheme(); return; }
+  if (b.parentElement.dataset.k === "goalPick") { $("#g-t").value = d.v; return; }
   if (d.day) { calSel = d.day; return render(); }
   switch (d.a) {
     case "goToday": return go("today");
+    case "undo": return toast(Store.undo() ? "Last action undone" : "Nothing to undo");
+    case "templates": return templatesModal();
+    case "gprev": case "gnext": { const [y, m] = goalMonth.split("-").map(Number); goalMonth = Store.iso(new Date(y, m - 1 + (d.a === "gnext" ? 1 : -1), 1)).slice(0, 7); return render(); }
+    case "gnow": goalMonth = todayStr().slice(0, 7); return render();
+    case "goalSave": { try { Store.setGoal(goalMonth, $("#g-t").value.trim()); toast("Goal saved"); } catch (e) { $("#g-err").textContent = e.message; } return; }
+    case "goalEdit": return confirmBox("Change target?", "This clears the current target so you can pick a new one.", "Change", () => Store.clearGoal(goalMonth));
+    case "goalClear": return confirmBox("Remove goal?", `The goal for ${monthName(goalMonth)} will be deleted.`, "Remove", () => { Store.clearGoal(goalMonth); toast("Goal removed"); });
     case "mprev": case "mnext": { const [y, m] = calMonth.split("-").map(Number), n = new Date(y, m - 1 + (d.a === "mnext" ? 1 : -1), 1); calMonth = Store.iso(n).slice(0, 7); calSel = null; return render(); }
     case "mnow": calMonth = todayStr().slice(0, 7); calSel = null; return render();
     case "openDay": viewDate = d.d; view = "today"; location.hash = "today"; return render();
@@ -156,13 +212,6 @@ document.addEventListener("click", e => {
     case "now": viewDate = todayStr(); return render();
     case "goTasks": return go("tasks");
     case "add": return taskForm();
-    case "undo":
-  if (Store.undo()) {
-    toast("Last action undone");
-  } else {
-    toast("Nothing to undo");
-  }
-  return;
     case "reset": return confirmBox("Reset this day?", "All ticks for this day will be cleared.", "Reset", () => { Store.resetDay(viewDate); toast("Day reset"); });
     case "export": { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([Store.exportJSON()], { type: "application/json" })); a.download = `daily-routine-backup-${todayStr()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); return toast("Backup downloaded"); }
     case "import": return $("#s-file").click();
@@ -179,5 +228,5 @@ document.addEventListener("input", e => { if (e.target.id === "s-name") Store.se
 
 Store.onChange(() => { applyTheme(); if (view !== "settings" || !document.activeElement || document.activeElement.id !== "s-name") render(); if (Store.error()) toast(Store.error()); });
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
-view = ["today", "analytics", "calendar", "tasks", "settings"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "today";
+view = ["today", "analytics", "calendar", "goals", "tasks", "settings"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "today";
 applyTheme(); render();

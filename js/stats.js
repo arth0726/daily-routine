@@ -36,5 +36,14 @@ const Stats = (() => {
     const list = tracked(), all = agg(list), t = today(), w = weekStart(t);
     return { all, avg: list.length ? list.reduce((a, x) => a + x.pct, 0) / list.length : 0, week: between(w, add(w, 6)), month: between(...monthBounds(t.slice(0, 7))), streak: streaks(), weekdays: weekdays(), hasData: list.length > 0 };
   }
-  return { today, add, range, day, start, minPct, between, weekStart, monthBounds, overview, tracked, streaks };
+  function goal(ym) {
+    const target = Store.get().goals[ym]; if (!target) return null;
+    const [m0, m1] = monthBounds(ym), t = today(), s = start() || t, from = m0 < s ? s : m0;
+    const days = from <= m1 ? range(from, m1).map(day).filter(x => x.total) : [];
+    const total = days.reduce((a, x) => a + x.total, 0), done = days.filter(x => x.date <= t).reduce((a, x) => a + x.done, 0), left = days.filter(x => x.date > t).reduce((a, x) => a + x.total, 0);
+    const needed = Math.ceil(target / 100 * total), more = Math.max(0, needed - done), daysLeft = m1 >= t ? Math.round((Store.parseISO(m1) - Store.parseISO(t)) / 864e5) + 1 : 0;
+    const status = !total ? "none" : more === 0 ? "achieved" : ym < t.slice(0, 7) ? "missed" : more > left ? "out" : "on";
+    return { target, total, done, left, needed, more, daysLeft, status, pct: total ? done / total : 0, finalPct: total ? done / total : 0 };
+  }
+  return { goal, today, add, range, day, start, minPct, between, weekStart, monthBounds, overview, tracked, streaks };
 })();
