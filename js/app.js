@@ -34,16 +34,52 @@ function renderToday() {
   const d = viewDate, tasks = Store.tasksFor(d), done = tasks.filter(t => Store.isDone(d, t.id)).length, p = tasks.length ? Math.round(100 * done / tasks.length) : 0;
   const t0 = todayStr(), future = d > t0, name = Store.get().settings.name;
   const hello = d === t0 ? `Hello${name ? ", " + esc(name) : ""} 👋` : (future ? "Upcoming day" : "Past day");
-  $("#view").innerHTML = `<h1>${hello}</h1><p class="sub">${nice(d)}</p>
+  const tk = Store.get().settings.tracking, s0 = Stats.start(), counted = !!s0 && d >= s0;
+  const banner = !tk.setupDone ? `<div class="card banner"><h2>When should your tracking begin?</h2><p class="sub" style="margin:0 0 12px;font-size:13px">Your statistics only count days from your start date, so earlier days are never marked as missed. Until you choose, tracking begins with the first task you tick.</p><button class="btn pri" data-a="trkChange">Choose start date</button></div>`
+    : !s0 ? `<div class="card banner"><p class="sub" style="margin:0">Tracking begins when you tick your first task. Nothing is counted until then.</p></div>`
+    : d < s0 ? `<div class="card banner"><p class="sub" style="margin:0">This day is before your tracking start date (${nice(s0)}). You can still tick tasks, but it is not counted in your statistics.</p></div>` : "";
+  $("#view").innerHTML = `<h1>${hello}</h1><p class="sub">${nice(d)}</p>${banner}
   <div class="datebar"><button class="btn sm" data-a="prev" aria-label="Previous day">‹</button><div class="t">${d === t0 ? "Today" : nice(d)}</div>
    <button class="btn sm" data-a="next" aria-label="Next day">›</button>${d !== t0 ? '<button class="btn sm" data-a="now">Today</button>' : ""}</div>
   <div class="card hero">${ring(p)}<div><h2 style="margin:0">${future ? "Locked until this day" : p === 100 && tasks.length ? "Perfect day! 🎉" : `${done} of ${tasks.length} done`}</h2>
-   <p class="sub" style="margin:4px 0 12px">${tasks.length - done > 0 && !future ? `${tasks.length - done} pending` : "&nbsp;"}</p>
+   <p class="sub" style="margin:4px 0 12px">${tasks.length - done > 0 && !future ? (counted ? `${tasks.length - done} ${d < t0 ? "missed" : "pending"}` : `${tasks.length - done} not done (not counted)`) : "&nbsp;"}</p>
    ${future ? "" : `<button class="btn sm" data-a="undo" ${Store.canUndo() ? "" : "disabled"}>↶ Undo</button> <button class="btn sm bad" data-a="reset">Reset this day</button>`}</div></div>
   ${tasks.length ? tasks.map(t => { const dn = Store.isDone(d, t.id);
     return `<button class="task${dn ? " done" : ""}${future ? " lock" : ""}" data-id="${esc(t.id)}" ${future ? "disabled" : ""}><span class="box">${dn ? "✓" : future ? "🔒" : ""}</span><span><span class="nm">${esc(t.name)}</span>
      <span class="meta">${t.time ? "⏰ " + fmtTime(t.time) : ""} ${chip(t.category)}</span>${t.notes ? `<div class="note">${esc(t.notes)}</div>` : ""}</span></button>`; }).join("")
    : '<div class="card empty">No tasks scheduled for this day.<br><br><button class="btn pri" data-a="goTasks">Add tasks</button></div>'}`;
+}
+
+function trackingModal(changing) {
+  const t0 = todayStr(), cur = Store.get().settings.tracking, lim = { min: "2020-01-01", max: addDays(t0, 365) };
+  const opts = [["today", "Today"], ["tomorrow", "Tomorrow"], ["yesterday", "Yesterday"], ["custom", "Choose a custom date"], ["auto", "Start automatically from my first completed activity"]];
+  const dateOf = k => ({ today: t0, tomorrow: addDays(t0, 1), yesterday: addDays(t0, -1) })[k];
+  let pick = cur.mode === "auto" ? "auto" : cur.start ? (["today", "tomorrow", "yesterday"].find(k => dateOf(k) === cur.start) || "custom") : "today";
+  modal(`<h2>${changing ? "Change tracking start date" : "When would you like your tracking to begin?"}</h2>
+   <p class="sub" style="margin:0 0 12px;font-size:13px">Your statistics only count days from this date. Days before it are never counted as missed.</p>
+   <div class="seg col" data-trk>${opts.map(([k, n]) => `<button type="button" data-p="${k}">${n}</button>`).join("")}</div>
+   <div id="t-cwrap" hidden><label for="t-date">Start date</label><input id="t-date" type="date" min="${lim.min}" max="${lim.max}" value="${esc(cur.start || t0)}"></div>
+   <p class="sub" id="t-note" style="margin:12px 0 0;font-size:13px"></p><div class="err" id="t-err"></div>
+   <div class="acts"><button class="btn" data-x>${changing ? "Cancel" : "Decide later"}</button><button class="btn pri" data-ok>${changing ? "Continue" : "Start tracking"}</button></div>`,
+  (m, close) => {
+    const note = m.querySelector("#t-note"), cw = m.querySelector("#t-cwrap"), dt = m.querySelector("#t-date");
+    const startNow = () => pick === "auto" ? null : pick === "custom" ? dt.value : dateOf(pick);
+    const refresh = () => {
+      m.querySelectorAll("[data-p]").forEach(b => b.classList.toggle("on", b.dataset.p === pick)); cw.hidden = pick !== "custom"; m.querySelector("#t-err").textContent = "";
+      const s = startNow();
+      note.textContent = pick === "auto" ? "Tracking begins on the date you first tick a task. Nothing is counted until then." : !s ? "" : `Statistics will count from ${nice(s)}.` + (s > t0 ? " That is in the future, so nothing is counted yet." : s < t0 ? " Scheduled tasks you do not tick from that date on count as missed." : "");
+    };
+    m.querySelectorAll("[data-p]").forEach(b => b.onclick = () => { pick = b.dataset.p; refresh(); }); dt.onchange = refresh; refresh();
+    m.querySelector("[data-x]").onclick = close;
+    m.querySelector("[data-ok]").onclick = () => {
+      const s = startNow(); if (pick !== "auto" && !s) { m.querySelector("#t-err").textContent = "Please choose a date."; return; }
+      const apply = () => { try { Store.setTracking(pick === "auto" ? { mode: "auto" } : { mode: "date", start: s }); toast("Tracking start saved"); } catch (e) { toast(e.message); } };
+      if (pick !== "auto" && (s < lim.min || s > lim.max)) { m.querySelector("#t-err").textContent = "Please choose a date between 2020 and one year from now."; return; }
+      if (!changing) { close(); return apply(); }
+      const ns = pick === "auto" ? Store.firstTick() : s, diff = Stats.countedDays(ns) - Stats.countedDays(cur.start);
+      close(); confirmBox("Change start date?", `Your ticks and history are never deleted. Reports, percentages and streaks will be recalculated from ${ns ? nice(ns) : "your first ticked task"}.` + (cur.start && ns && diff !== 0 ? ` That counts about ${Math.abs(diff)} ${diff > 0 ? "more" : "fewer"} day${Math.abs(diff) === 1 ? "" : "s"} with scheduled tasks${diff > 0 ? ", and unticked ones will count as missed" : ""}.` : ""), "Change", apply);
+    };
+  });
 }
 
 function taskForm(id) {
@@ -53,7 +89,7 @@ function taskForm(id) {
    <label for="f-time">Time (optional)</label><input id="f-time" type="time" value="${esc(t.time)}">
    <label class="ro" style="margin:12px 0 0;font-weight:500"><input type="checkbox" id="f-rem" ${t.remind ? "checked" : ""}> <span>Remind me at this time (needs a time, and reminders turned on in Settings)</span></label>
    <label for="f-cat">Category</label><select id="f-cat">${Store.categories().map(c => `<option value="${esc(c)}" ${c === (Store.canonCat(t.category) || t.category) ? "selected" : ""}>${esc(c)}</option>`).join("")}<option value="__new">＋ New category…</option></select><input id="f-newcat" type="text" maxlength="30" placeholder="New category name" style="margin-top:8px" hidden>
-   <label>Repeat on</label><div class="days">${[1,2,3,4,5,6,0].map(g => `<button type="button" data-g="${g}" class="${days[g] ? "on" : ""}">${DAYS[g]}</button>`).join("")}</div>
+   <label>Repeat on</label>${id ? '<p class="sub" style="margin:0 0 6px;font-size:12px">Changing the days only affects today and later. Past days keep their old schedule.</p>' : (Store.hasTicks() ? '<p class="sub" style="margin:0 0 6px;font-size:12px">A new task counts from today onward; earlier days are not changed.</p>' : "")}<div class="days">${[1,2,3,4,5,6,0].map(g => `<button type="button" data-g="${g}" class="${days[g] ? "on" : ""}">${DAYS[g]}</button>`).join("")}</div>
    <label for="f-notes">Notes (optional)</label><textarea id="f-notes" rows="2" maxlength="300">${esc(t.notes)}</textarea>
    <div class="err" id="f-err"></div>
    <div class="acts">${id ? '<button class="btn bad" data-del style="margin-right:auto">Delete</button>' : ""}<button class="btn" data-x>Cancel</button><button class="btn pri" data-ok>Save</button></div>`,
@@ -63,7 +99,7 @@ function taskForm(id) {
     const catSel = m.querySelector("#f-cat"), catNew = m.querySelector("#f-newcat");
     catSel.onchange = () => { catNew.hidden = catSel.value !== "__new"; if (!catNew.hidden) catNew.focus(); };
     m.querySelector("[data-ok]").onclick = () => { try { if (catSel.value === "__new" && !catNew.value.trim()) throw new Error("Type a name for the new category, or pick an existing one."); Store.saveTask({ id, name: m.querySelector("#f-name").value, time: m.querySelector("#f-time").value, category: catSel.value === "__new" ? catNew.value : catSel.value, remind: m.querySelector("#f-rem").checked, days, notes: m.querySelector("#f-notes").value }); close(); toast("Saved"); } catch (e) { m.querySelector("#f-err").textContent = e.message; } };
-    const del = m.querySelector("[data-del]"); if (del) del.onclick = () => { close(); confirmBox("Delete task?", `"${t.name}" and its history will be removed.`, "Delete", () => { Store.deleteTask(id); toast("Deleted"); }); };
+    const del = m.querySelector("[data-del]"); if (del) del.onclick = () => { close(); confirmBox("Delete task?", `"${t.name}" will stop appearing from today. Your past days and completion history are kept.`, "Delete", () => { Store.deleteTask(id); toast("Task removed. History kept."); }); };
     m.querySelector("#f-name").focus();
   });
 }
@@ -93,11 +129,12 @@ function reportModal(kind) {
 function renderAnalytics() {
   const o = Stats.overview(), t = Stats.today();
   if (!o.hasData) { $("#view").innerHTML = `<h1>Analytics</h1><p class="sub">Your progress, calculated from your saved ticks.</p><div class="card empty">No data yet.<br>Tick a few tasks on the Today page and your statistics will appear here.<br><br><button class="btn pri" data-a="goToday">Go to Today</button></div>${reportsCard()}`; return; }
-  const last7 = Stats.range(Stats.add(t, -6), t).map(d => { const x = Stats.day(d); return { label: DAYS[Store.parseISO(d).getDay()], pct: x.pct, tip: `${d}: ${x.total ? x.done + "/" + x.total + " tasks" : "no tasks"}` }; });
-  const [m0, m1] = Stats.monthBounds(t.slice(0, 7)), mon = Stats.range(m0, m1).map(d => { const x = Stats.day(d); return { label: String(+d.slice(8)), pct: d > t ? null : x.pct, tip: `${d}: ${d > t ? "upcoming" : x.total ? x.done + "/" + x.total + " tasks" : "no tasks"}` }; });
+  const s0 = Stats.start(), pre = d => !s0 || d < s0;
+  const last7 = Stats.range(Stats.add(t, -6), t).map(d => { const x = Stats.day(d); return { label: DAYS[Store.parseISO(d).getDay()], pct: pre(d) ? null : x.pct, tip: `${d}: ${pre(d) ? "before tracking start" : x.total ? x.done + "/" + x.total + " tasks" : "no tasks"}` }; });
+  const [m0, m1] = Stats.monthBounds(t.slice(0, 7)), mon = Stats.range(m0, m1).map(d => { const x = Stats.day(d); return { label: String(+d.slice(8)), pct: d > t || pre(d) ? null : x.pct, tip: `${d}: ${d > t ? "upcoming" : pre(d) ? "before tracking start" : x.total ? x.done + "/" + x.total + " tasks" : "no tasks"}` }; });
   const wd = [1, 2, 3, 4, 5, 6, 0].map(g => ({ label: DAYS[g], pct: o.weekdays.avg[g], tip: `${DAYS[g]}: ${o.weekdays.avg[g] == null ? "no data" : pc(o.weekdays.avg[g]) + " average"}` }));
   const s = o.streak;
-  $("#view").innerHTML = `<h1>Analytics</h1><p class="sub">Calculated from your saved ticks since ${Stats.start()}.</p>${reportsCard()}
+  $("#view").innerHTML = `<h1>Analytics</h1><p class="sub">Counted from your tracking start date, ${nice(Stats.start())}. <button class="btn sm" data-a="trkChange">Change</button></p>${reportsCard()}
   <div class="stats">${stat(pc(o.week.pct), "This week", 1)}${stat(pc(o.month.pct), "This month", 1)}${stat(pc(o.all.pct), "All time", 1)}${stat(pc(o.avg), "Average daily productivity")}
    ${stat(o.all.done, "Tasks completed")}${stat(o.all.pending, "Tasks pending / missed")}${stat(o.weekdays.best >= 0 ? DAYS[o.weekdays.best] : "–", "Best-performing day")}</div>
   <div class="card"><h2>Streaks</h2><div class="stats" style="margin:0">${stat(s.current + " 🔥", "Current streak (days)")}${stat(s.best, "Longest streak (days)")}${stat(s.perfect, "Perfect days (100%)")}${stat(`${s.weekKept} / ${s.weekDays}`, "Weekly consistency (last 7 days)")}</div>
@@ -108,7 +145,7 @@ function renderAnalytics() {
 }
 
 let calMonth = todayStr().slice(0, 7), calSel = null;
-function dayClass(x, d, t, s) { if (d > t || !x.total) return d > t ? "" : "none"; if (x.pct === 1) return "perfect"; if (x.pct > 0) return "part"; return s && d >= s && d < t ? "miss" : "none"; }
+function dayClass(x, d, t, s) { if (d > t) return ""; if (!s || d < s) return "before"; if (!x.total) return "none"; if (x.pct === 1) return "perfect"; if (x.pct > 0) return "part"; return d < t ? "miss" : "none"; }
 function renderCalendar() {
   const [y, m] = calMonth.split("-").map(Number), t = todayStr(), s = Stats.start(), ws = Store.get().settings.weekStart;
   const first = new Date(y, m - 1, 1), lead = (first.getDay() - ws + 7) % 7, dim = new Date(y, m, 0).getDate();
@@ -118,12 +155,12 @@ function renderCalendar() {
   const order = [0, 1, 2, 3, 4, 5, 6].map(i => (i + ws) % 7);
   let detail = "";
   if (calSel) { const ts = Store.tasksFor(calSel), x = Stats.day(calSel);
-    detail = `<div class="card"><h2>${nice(calSel)}</h2>${ts.length ? `<p class="sub" style="margin:0 0 8px">${x.done} of ${x.total} done (${pc(x.pct)})</p>${ts.map(k => `<div class="ro"><span>${Store.isDone(calSel, k.id) ? "✅" : "⬜"}</span><div class="g"><div class="nm">${esc(k.name)}</div><div class="meta">${k.time ? "⏰ " + fmtTime(k.time) : ""} ${chip(k.category)}</div></div></div>`).join("")}` : '<div class="empty" style="padding:10px">No tasks scheduled.</div>'}
+    detail = `<div class="card"><h2>${nice(calSel)}</h2>${ts.length ? `<p class="sub" style="margin:0 0 8px">${Stats.start() && calSel >= Stats.start() ? `${x.done} of ${x.total} done (${pc(x.pct)})` : "Not counted in statistics (before your tracking start date)."}</p>${ts.map(k => `<div class="ro"><span>${Store.isDone(calSel, k.id) ? "✅" : "⬜"}</span><div class="g"><div class="nm">${esc(k.name)}</div><div class="meta">${k.time ? "⏰ " + fmtTime(k.time) : ""} ${chip(k.category)}</div></div></div>`).join("")}` : '<div class="empty" style="padding:10px">No tasks scheduled.</div>'}
      <div class="acts"><button class="btn pri" data-a="openDay" data-d="${calSel}">${calSel > t ? "View day" : "Open in Today"}</button></div></div>`; }
   $("#view").innerHTML = `<h1>Calendar</h1><p class="sub">Tap a date to see that day's routine.</p>
   <div class="datebar"><button class="btn sm" data-a="mprev" aria-label="Previous month">‹</button><div class="t" style="text-align:center">${new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" })}</div><button class="btn sm" data-a="mnext" aria-label="Next month">›</button>${calMonth !== t.slice(0, 7) ? '<button class="btn sm" data-a="mnow">This month</button>' : ""}</div>
   <div class="card"><div class="calh">${order.map(g => `<div>${DAYS[g]}</div>`).join("")}</div><div class="calg">${cells}</div>
-   <div class="legend"><span><i style="background:var(--ok)"></i>Perfect</span><span><i style="background:var(--warn)"></i>Partial</span><span><i style="background:var(--bad)"></i>Missed</span><span><i style="background:var(--line)"></i>No data</span></div></div>${detail}`;
+   <div class="legend"><span><i style="background:var(--ok)"></i>Perfect</span><span><i style="background:var(--warn)"></i>Partial</span><span><i style="background:var(--bad)"></i>Missed</span><span><i style="background:var(--line)"></i>No tasks</span><span><i style="background:var(--line);opacity:.5"></i>Before start (not counted)</span></div></div>${detail}`;
 }
 
 
@@ -165,7 +202,7 @@ function templatePreview(id) {
       const list = t.tasks.filter((_, i) => { const c = m.querySelector(`[data-i="${i}"]`); return c && c.checked; });
       if (t.tasks.length && !list.length) return toast("Select at least one task");
       const run = () => { const n = Store.applyTemplate(list, mode); close(); toast(n ? `${n} task${n === 1 ? "" : "s"} added` : "Nothing new to add"); go("tasks"); };
-      mode === "replace" ? (close(), confirmBox("Replace all tasks?", "Your current tasks will be removed. Past ticks for them will no longer count. Download a backup first if unsure.", "Replace", run)) : run();
+      mode === "replace" ? (close(), confirmBox("Replace all tasks?", "Your current tasks will stop appearing from today. Your past days and history are kept. Download a backup first if unsure.", "Replace", run)) : run();
     };
   });
 }
@@ -190,6 +227,9 @@ function renderSettings() {
    <p class="sub" style="margin:0 0 10px;font-size:13px">Status: <b>${!Reminders.supported() ? "not supported by this browser" : Reminders.perm() === "denied" ? "blocked in browser settings" : s.notify.enabled && Reminders.perm() === "granted" ? "on" : "off"}</b></p>
    ${s.notify.enabled && Reminders.perm() === "granted" ? '<button class="btn" data-a="remOff">Turn off reminders</button>' : '<button class="btn pri" data-a="remOn">Turn on reminders</button>'} <button class="btn" data-a="remTest">Send test notification</button>
    <label>Notify me</label><div class="seg" data-k="notifyLead">${[[0, "At the time"], [5, "5 min before"], [10, "10 min before"], [15, "15 min before"]].map(([v, n]) => `<button data-v="${v}" class="${s.notify.lead === v ? "on" : ""}">${n}</button>`).join("")}</div></div>
+  ${(() => { const tk = s.tracking, st = Stats.start(); return `<div class="card"><h2>Tracking start date</h2><p class="sub" style="margin:0 0 10px;font-size:13px">Statistics, streaks and reports count only from this date. Earlier days are never marked as missed. Changing it never deletes your ticks.</p>
+   <p class="sub" style="margin:0 0 10px;font-size:13px">Status: <b>${st ? `${nice(st)}${tk.mode === "auto" ? " (set by your first ticked task)" : ""}` : tk.setupDone ? "Waiting for your first ticked task" : "Not chosen yet. Begins with your first ticked task"}</b></p>
+   <button class="btn ${tk.setupDone ? "" : "pri"}" data-a="trkChange">${tk.setupDone ? "Change start date" : "Choose start date"}</button></div>`; })()}
   <div class="card"><h2>Categories</h2><p class="sub" style="margin:0 0 8px;font-size:13px">Group your tasks. Standard categories are always available; you can add, rename and delete your own.</p>
    ${Store.categories().map(c => { const n = Store.categoryCount(c), own = !Store.isDefaultCat(c); return `<div class="row"><div class="g">${chip(c)} <span class="meta" style="display:inline">${n} task${n === 1 ? "" : "s"}${own ? "" : " · standard"}</span></div>${own ? `<button class="btn sm" data-a="catRen" data-cat="${esc(c)}">Rename</button><button class="btn sm bad" data-a="catDel" data-cat="${esc(c)}">Delete</button>` : ""}</div>`; }).join("")}
    <label for="s-cat">Add a category</label><div style="display:flex;gap:8px"><input id="s-cat" type="text" maxlength="30" placeholder="e.g. Reading"><button class="btn pri" data-a="catAdd">Add</button></div><div class="err" id="s-caterr"></div></div>
@@ -229,6 +269,7 @@ document.addEventListener("click", e => {
     case "catAdd": { try { Store.addCategory($("#s-cat").value); toast("Category added"); } catch (e) { $("#s-caterr").textContent = e.message; } return; }
     case "catRen": { const old = d.cat; return modal(`<h2>Rename category</h2><label for="c-name">New name</label><input id="c-name" type="text" maxlength="30" value="${esc(old)}"><div class="err" id="c-err"></div><div class="acts"><button class="btn" data-x>Cancel</button><button class="btn pri" data-ok>Save</button></div>`, (m, close) => { m.querySelector("[data-x]").onclick = close; m.querySelector("[data-ok]").onclick = () => { try { Store.renameCategory(old, m.querySelector("#c-name").value); close(); toast("Category renamed"); } catch (e) { m.querySelector("#c-err").textContent = e.message; } }; m.querySelector("#c-name").select(); }); }
     case "catDel": { const n = Store.categoryCount(d.cat), cat = d.cat; return confirmBox("Delete category?", n ? `"${cat}" will be removed and its ${n} task${n === 1 ? "" : "s"} moved to General. Task history is not affected.` : `"${cat}" will be removed.`, "Delete", () => { Store.deleteCategory(cat); toast("Category deleted"); }); }
+    case "trkChange": return trackingModal(Store.get().settings.tracking.setupDone);
     case "templates": return templatesModal();
     case "gprev": case "gnext": { const [y, m] = goalMonth.split("-").map(Number); goalMonth = Store.iso(new Date(y, m - 1 + (d.a === "gnext" ? 1 : -1), 1)).slice(0, 7); return render(); }
     case "gnow": goalMonth = todayStr().slice(0, 7); return render();
@@ -261,3 +302,4 @@ Store.onChange(() => { applyTheme(); if (view !== "settings" || !document.active
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
 view = ["today", "analytics", "calendar", "goals", "tasks", "settings"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "today";
 applyTheme(); render(); Reminders.start();
+if (!Store.get().settings.tracking.setupDone) setTimeout(() => trackingModal(false), 400);

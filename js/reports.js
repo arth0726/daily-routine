@@ -6,6 +6,7 @@ const Reports = (() => {
   const pcol = v => (v >= 0.8 ? C.ok : v >= 0.5 ? C.brand : C.warn);
   const nice = d => Store.parseISO(d).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" });
   const who = () => Store.get().settings.name;
+  const trk = d => { const s = Stats.start(); return !!s && d >= s && d <= Stats.today(); }; // inside the tracked period
 
   function header(p, title, sub) {
     p.rect(0, 0, 595.28, 92, C.brand);
@@ -46,14 +47,17 @@ const Reports = (() => {
     return [...m.values()].map(r => [r.name, r.cat, `${r.done} / ${r.total}`, { t: pct(r.done / r.total), bold: true, color: pcol(r.done / r.total) }]);
   }
   const taskCols = [{ h: "TASK", w: 215 }, { h: "CATEGORY", w: 100 }, { h: "DONE", w: 90, right: true }, { h: "COMPLETION", w: 110, right: true }];
-  const finish = (p, name) => ({ blob: p.blob(`Generated ${new Date().toLocaleString("en-GB")}  |  Figures use your saved data from the day you started tracking`), name });
+  const finish = (p, name) => { const s = Stats.start(); return { blob: p.blob(`Generated ${new Date().toLocaleString("en-GB")}  |  Tracking start date: ${s ? nice(s) : "not started yet"}  |  Days before it are not counted`), name }; };
 
   function daily(date) {
-    const p = new PDF(), tasks = Store.tasksFor(date), t0 = Stats.today(), done = tasks.filter(t => Store.isDone(date, t.id)).length, tot = tasks.length;
+    const p = new PDF(), tasks = Store.tasksFor(date), t0 = Stats.today(), s = Stats.start(), tr = trk(date), fut = date > t0;
+    const done = tasks.filter(t => Store.isDone(date, t.id)).length, tot = tasks.length, lab = date < t0 ? "Missed" : "Pending";
     let y = header(p, "Daily Report", nice(date));
-    y = cards(p, y, [[tot ? pct(done / tot) : "-", "Completion", tot ? pcol(done / tot) : C.mute], [done, "Completed", C.ok], [tot - done, date < t0 ? "Missed" : "Pending", date < t0 ? C.bad : C.warn], [tot, "Scheduled tasks"]]);
+    if (!tr && !fut) { p.text(s ? `This day is before your tracking start date (${nice(s)}), so it is not counted in your statistics.` : "Tracking has not started yet, so nothing is counted in your statistics.", L, y - 2, { size: 9, color: C.warn }); y += 20; }
+    y = cards(p, y, tr ? [[tot ? pct(done / tot) : "-", "Completion", tot ? pcol(done / tot) : C.mute], [done, "Completed", C.ok], [tot - done, lab, date < t0 ? C.bad : C.warn], [tot, "Scheduled tasks"]]
+      : [["-", "Completion", C.mute], [done, "Ticked", C.ok], ["-", fut ? "Upcoming" : "Missed / pending", C.mute], [tot, "Scheduled tasks"]]);
     y = section(p, y, "Task checklist");
-    const sorted = tasks.map(t => { const d = Store.isDone(date, t.id); return [d ? { t: "Done", color: C.ok, bold: true } : { t: date < t0 ? "Missed" : "Pending", color: date < t0 ? C.bad : C.warn, bold: true }, t.name, t.time || "-", t.category, t.notes || ""]; });
+    const sorted = tasks.map(t => { const d = Store.isDone(date, t.id); return [d ? { t: "Done", color: C.ok, bold: true } : fut ? { t: "Upcoming", color: C.mute, bold: true } : !tr ? { t: "Not counted", color: C.mute, bold: true } : { t: lab, color: date < t0 ? C.bad : C.warn, bold: true }, t.name, t.time || "-", t.category, t.notes || ""]; });
     table(p, y, [{ h: "STATUS", w: 60 }, { h: "TASK", w: 170 }, { h: "TIME", w: 55 }, { h: "CATEGORY", w: 85 }, { h: "NOTES", w: 145 }], sorted, "No tasks were scheduled for this day.");
     return finish(p, `daily-report-${date}.pdf`);
   }
@@ -65,10 +69,10 @@ const Reports = (() => {
     let y = header(p, "Weekly Report", `${nice(a)}  to  ${nice(b)}`);
     y = cards(p, y, [[pct(g.pct), "Week completion", pcol(g.pct)], [g.done, "Tasks completed", C.ok], [g.pending, "Pending / missed", C.warn], [perfect, "Perfect days", C.brand]]);
     y = section(p, y, "Daily completion");
-    y = bars(p, y + 4, 110, days.map(o => ({ label: o.d.slice(8) + " " + ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"][Store.parseISO(o.d).getDay()], pct: o.d <= t0 && o.x.total ? o.x.pct : null })));
+    y = bars(p, y + 4, 110, days.map(o => ({ label: o.d.slice(8) + " " + ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"][Store.parseISO(o.d).getDay()], pct: trk(o.d) && o.x.total ? o.x.pct : null })));
     y = section(p, y, "Day by day");
     y = table(p, y, [{ h: "DATE", w: 150 }, { h: "DONE", w: 110, right: true }, { h: "COMPLETION", w: 130, right: true }, { h: "RESULT", w: 125, right: true }],
-      days.map(o => [nice(o.d), o.x.total ? `${o.x.done} / ${o.x.total}` : "-", o.x.total && o.d <= t0 ? pct(o.x.pct) : "-", o.d > t0 ? "Upcoming" : !o.x.total ? "No tasks" : o.x.pct === 1 ? { t: "Perfect", color: C.ok, bold: true } : o.x.pct > 0 ? "Partial" : { t: "Missed", color: C.bad }]));
+      days.map(o => [nice(o.d), o.x.total && trk(o.d) ? `${o.x.done} / ${o.x.total}` : "-", o.x.total && trk(o.d) ? pct(o.x.pct) : "-", o.d > t0 ? "Upcoming" : !trk(o.d) ? "Not tracked" : !o.x.total ? "No tasks" : o.x.pct === 1 ? { t: "Perfect", color: C.ok, bold: true } : o.x.pct > 0 ? "Partial" : { t: "Missed", color: C.bad }]));
     y = ensure(p, y, 90); y = section(p, y, "Completion by task");
     table(p, y, taskCols, taskRows(a, b), "No tracked days in this week yet.");
     return finish(p, `weekly-report-${a}.pdf`);
@@ -86,7 +90,7 @@ const Reports = (() => {
       p.text(`${goal.done} of ${goal.needed} tasks needed completed; ${goal.left} still scheduled; ${goal.daysLeft} days remaining.`, L, y + 18, { size: 9, color: C.mute });
       p.rect(L, y + 36, CW, 8, C.line); p.rect(L, y + 36, CW * Math.min(1, goal.needed ? goal.done / goal.needed : 0), 8, C.brand); y += 62; }
     y = ensure(p, y, 170); y = section(p, y, "Daily completion");
-    y = bars(p, y + 4, 110, days.map(o => ({ label: String(+o.d.slice(8)), pct: o.d <= t0 && o.x.total ? o.x.pct : null })), days.length > 20 ? 3 : 1);
+    y = bars(p, y + 4, 110, days.map(o => ({ label: String(+o.d.slice(8)), pct: trk(o.d) && o.x.total ? o.x.pct : null })), days.length > 20 ? 3 : 1);
     const st = Stats.streaks(); y = ensure(p, y, 100); y = section(p, y, "Streaks (as of today)");
     y = cards(p, y, [[st.current, "Current streak (days)", C.brand], [st.best, "Longest streak (days)", C.brand], [st.perfect, "Perfect days (all time)", C.ok], [`${st.weekKept}/${st.weekDays}`, "Last 7 days kept"]]);
     const weeks = []; for (let d = Stats.weekStart(m0); d <= m1; d = Stats.add(d, 7)) { const a = d < m0 ? m0 : d, e = Stats.add(d, 6) > m1 ? m1 : Stats.add(d, 6), w = Stats.between(a, e); weeks.push([`${nice(a).replace(/ \d{4}$/, "")} - ${nice(e).replace(/ \d{4}$/, "")}`, `${w.done} / ${w.total}`, w.total ? pct(w.pct) : "-"]); }
