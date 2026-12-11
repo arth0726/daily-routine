@@ -1,7 +1,8 @@
+
 /* UI layer: views (Today, Tasks, Settings), modals, theme. */
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], CATS = ["General", "Health", "Fitness", "Study", "Work", "Personal", "Mindfulness"];
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const todayStr = () => Store.iso(new Date());
 const addDays = (s, n) => { const d = Store.parseISO(s); d.setDate(d.getDate() + n); return Store.iso(d); };
 const nice = s => Store.parseISO(s).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
@@ -51,7 +52,7 @@ function taskForm(id) {
    <label for="f-name">Name</label><input id="f-name" type="text" maxlength="80" value="${esc(t.name)}" placeholder="e.g. Morning run">
    <label for="f-time">Time (optional)</label><input id="f-time" type="time" value="${esc(t.time)}">
    <label class="ro" style="margin:12px 0 0;font-weight:500"><input type="checkbox" id="f-rem" ${t.remind ? "checked" : ""}> <span>Remind me at this time (needs a time, and reminders turned on in Settings)</span></label>
-   <label for="f-cat">Category</label><input id="f-cat" type="text" list="cats" maxlength="30" value="${esc(t.category)}"><datalist id="cats">${CATS.map(c => `<option value="${c}">`).join("")}</datalist>
+   <label for="f-cat">Category</label><select id="f-cat">${Store.categories().map(c => `<option value="${esc(c)}" ${c === (Store.canonCat(t.category) || t.category) ? "selected" : ""}>${esc(c)}</option>`).join("")}<option value="__new">＋ New category…</option></select><input id="f-newcat" type="text" maxlength="30" placeholder="New category name" style="margin-top:8px" hidden>
    <label>Repeat on</label><div class="days">${[1,2,3,4,5,6,0].map(g => `<button type="button" data-g="${g}" class="${days[g] ? "on" : ""}">${DAYS[g]}</button>`).join("")}</div>
    <label for="f-notes">Notes (optional)</label><textarea id="f-notes" rows="2" maxlength="300">${esc(t.notes)}</textarea>
    <div class="err" id="f-err"></div>
@@ -59,7 +60,9 @@ function taskForm(id) {
   (m, close) => {
     m.querySelectorAll("[data-g]").forEach(b => b.onclick = () => { const g = +b.dataset.g; days[g] = days[g] ? 0 : 1; b.classList.toggle("on", !!days[g]); });
     m.querySelector("[data-x]").onclick = close;
-    m.querySelector("[data-ok]").onclick = () => { try { Store.saveTask({ id, name: m.querySelector("#f-name").value, time: m.querySelector("#f-time").value, category: m.querySelector("#f-cat").value, remind: m.querySelector("#f-rem").checked, days, notes: m.querySelector("#f-notes").value }); close(); toast("Saved"); } catch (e) { m.querySelector("#f-err").textContent = e.message; } };
+    const catSel = m.querySelector("#f-cat"), catNew = m.querySelector("#f-newcat");
+    catSel.onchange = () => { catNew.hidden = catSel.value !== "__new"; if (!catNew.hidden) catNew.focus(); };
+    m.querySelector("[data-ok]").onclick = () => { try { if (catSel.value === "__new" && !catNew.value.trim()) throw new Error("Type a name for the new category, or pick an existing one."); Store.saveTask({ id, name: m.querySelector("#f-name").value, time: m.querySelector("#f-time").value, category: catSel.value === "__new" ? catNew.value : catSel.value, remind: m.querySelector("#f-rem").checked, days, notes: m.querySelector("#f-notes").value }); close(); toast("Saved"); } catch (e) { m.querySelector("#f-err").textContent = e.message; } };
     const del = m.querySelector("[data-del]"); if (del) del.onclick = () => { close(); confirmBox("Delete task?", `"${t.name}" and its history will be removed.`, "Delete", () => { Store.deleteTask(id); toast("Deleted"); }); };
     m.querySelector("#f-name").focus();
   });
@@ -187,6 +190,9 @@ function renderSettings() {
    <p class="sub" style="margin:0 0 10px;font-size:13px">Status: <b>${!Reminders.supported() ? "not supported by this browser" : Reminders.perm() === "denied" ? "blocked in browser settings" : s.notify.enabled && Reminders.perm() === "granted" ? "on" : "off"}</b></p>
    ${s.notify.enabled && Reminders.perm() === "granted" ? '<button class="btn" data-a="remOff">Turn off reminders</button>' : '<button class="btn pri" data-a="remOn">Turn on reminders</button>'} <button class="btn" data-a="remTest">Send test notification</button>
    <label>Notify me</label><div class="seg" data-k="notifyLead">${[[0, "At the time"], [5, "5 min before"], [10, "10 min before"], [15, "15 min before"]].map(([v, n]) => `<button data-v="${v}" class="${s.notify.lead === v ? "on" : ""}">${n}</button>`).join("")}</div></div>
+  <div class="card"><h2>Categories</h2><p class="sub" style="margin:0 0 8px;font-size:13px">Group your tasks. Standard categories are always available; you can add, rename and delete your own.</p>
+   ${Store.categories().map(c => { const n = Store.categoryCount(c), own = !Store.isDefaultCat(c); return `<div class="row"><div class="g">${chip(c)} <span class="meta" style="display:inline">${n} task${n === 1 ? "" : "s"}${own ? "" : " · standard"}</span></div>${own ? `<button class="btn sm" data-a="catRen" data-cat="${esc(c)}">Rename</button><button class="btn sm bad" data-a="catDel" data-cat="${esc(c)}">Delete</button>` : ""}</div>`; }).join("")}
+   <label for="s-cat">Add a category</label><div style="display:flex;gap:8px"><input id="s-cat" type="text" maxlength="30" placeholder="e.g. Reading"><button class="btn pri" data-a="catAdd">Add</button></div><div class="err" id="s-caterr"></div></div>
   <div class="card"><h2>Backup &amp; restore</h2><p class="sub" style="margin-bottom:12px">Download your data as a JSON file, or restore a previous backup.</p>
    <button class="btn" data-a="export">⬇ Download backup</button> <button class="btn" data-a="import">⬆ Restore from file</button><input type="file" id="s-file" accept="application/json,.json" hidden></div>
   <div class="card"><h2>Danger zone</h2><button class="btn bad" data-a="wipe">Reset all data</button> <a class="btn" href="classic.html" style="text-decoration:none;display:inline-block">Open classic version</a></div>
@@ -220,6 +226,9 @@ document.addEventListener("click", e => {
     case "remOff": Reminders.disable(); return toast("Reminders turned off");
     case "remTest": return Reminders.perm() === "granted" ? Reminders.test().then(ok => toast(ok ? "Test notification sent" : "Could not show the notification")) : toast("Turn on reminders first");
     case "undo": return toast(Store.undo() ? "Last action undone" : "Nothing to undo");
+    case "catAdd": { try { Store.addCategory($("#s-cat").value); toast("Category added"); } catch (e) { $("#s-caterr").textContent = e.message; } return; }
+    case "catRen": { const old = d.cat; return modal(`<h2>Rename category</h2><label for="c-name">New name</label><input id="c-name" type="text" maxlength="30" value="${esc(old)}"><div class="err" id="c-err"></div><div class="acts"><button class="btn" data-x>Cancel</button><button class="btn pri" data-ok>Save</button></div>`, (m, close) => { m.querySelector("[data-x]").onclick = close; m.querySelector("[data-ok]").onclick = () => { try { Store.renameCategory(old, m.querySelector("#c-name").value); close(); toast("Category renamed"); } catch (e) { m.querySelector("#c-err").textContent = e.message; } }; m.querySelector("#c-name").select(); }); }
+    case "catDel": { const n = Store.categoryCount(d.cat), cat = d.cat; return confirmBox("Delete category?", n ? `"${cat}" will be removed and its ${n} task${n === 1 ? "" : "s"} moved to General. Task history is not affected.` : `"${cat}" will be removed.`, "Delete", () => { Store.deleteCategory(cat); toast("Category deleted"); }); }
     case "templates": return templatesModal();
     case "gprev": case "gnext": { const [y, m] = goalMonth.split("-").map(Number); goalMonth = Store.iso(new Date(y, m - 1 + (d.a === "gnext" ? 1 : -1), 1)).slice(0, 7); return render(); }
     case "gnow": goalMonth = todayStr().slice(0, 7); return render();

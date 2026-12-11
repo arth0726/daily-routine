@@ -1,6 +1,10 @@
 /* Data layer: state, persistence (localStorage), migration, backup/restore. */
 const Store = (() => {
   const KEY = "daily-routine-pro-v1", OLD_KEY = "daily-routine-default-v1";
+  // Safety copies of your raw saved data. These keys are only ever written, never deleted by the app.
+  const SNAP_V2 = "daily-routine-backup-before-v2", SNAP_RESTORE = "daily-routine-backup-before-restore", SNAP_RESET = "daily-routine-backup-before-reset";
+  const DEFAULT_CATS = ["General", "Study", "College", "Gym", "Health", "Personal", "Work", "Fitness", "Projects", "Other"];
+  const sameCat = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
   const pad = n => String(n).padStart(2, "0");
   const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   const parseISO = s => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
@@ -9,7 +13,7 @@ const Store = (() => {
   let saveError = null;
   const undoStack = [], MAX_UNDO = 50;
 
-  const empty = () => ({ v: 1, settings: { name: "", theme: "system", weekStart: 1, streakMin: 80, notify: { enabled: false, lead: 0 } }, tasks: [], log: {}, goals: {} });
+  const empty = () => ({ v: 1, settings: { name: "", theme: "system", weekStart: 1, streakMin: 80, notify: { enabled: false, lead: 0 } }, tasks: [], log: {}, goals: {}, categories: { custom: [] } });
   const task = (name, order, extra = {}) => Object.assign({ id: uid(), name, time: "", category: "General", days: [1,1,1,1,1,1,1], notes: "", order }, extra);
   const seed = () => { const s = empty(); s.tasks = ["Wake up early","Exercise","Hydration","No junk food","Skill development","Working on project","6 hours sleep"].map((n, i) => task(n, i)); return s; };
 
@@ -25,6 +29,11 @@ const Store = (() => {
       id: String(t.id || uid()), name: t.name.trim().slice(0, 80), time: /^\d{2}:\d{2}$/.test(t.time) ? t.time : "",
       category: String(t.category || "General").slice(0, 30), notes: String(t.notes || "").slice(0, 300), remind: !!t.remind && /^\d{2}:\d{2}$/.test(t.time), order: Number.isFinite(t.order) ? t.order : i,
       days: Array.isArray(t.days) && t.days.length === 7 ? t.days.map(x => (x ? 1 : 0)) : [1,1,1,1,1,1,1] }));
+    // Categories: keep the user's custom ones, and also register every category already used by a task (nothing is reset to General).
+    const custom = [], known = n => DEFAULT_CATS.some(c => sameCat(c, n)) || custom.some(c => sameCat(c, n));
+    const fromFile = o.categories && Array.isArray(o.categories.custom) ? o.categories.custom : [];
+    fromFile.concat(s.tasks.map(t => t.category)).forEach(n => { n = String(n || "").trim().slice(0, 30); if (n && !known(n)) custom.push(n); });
+    s.categories = { custom };
     Object.keys(o.log).forEach(k => { if (/^\d{4}-\d{2}-\d{2}$/.test(k) && Array.isArray(o.log[k])) s.log[k] = o.log[k].map(String); });
     Object.entries(o.goals || {}).forEach(([k, v]) => { if (/^\d{4}-\d{2}$/.test(k) && Number.isFinite(+v) && +v >= 10 && +v <= 100) s.goals[k] = Math.round(+v); });
     return s;
@@ -46,7 +55,14 @@ const Store = (() => {
   }
 
   function load() {
-    try { const raw = localStorage.getItem(KEY); if (raw) return validate(JSON.parse(raw)); } catch (e) { console.error("Saved data unreadable:", e); }
+    try {
+      const raw = localStorage.getItem(KEY);
+      if (raw) {
+        // One-time safety copy of your data exactly as it was before this version touched it.
+        try { if (!localStorage.getItem(SNAP_V2)) localStorage.setItem(SNAP_V2, raw); } catch (e) { console.warn("Could not store safety copy:", e); }
+        return validate(JSON.parse(raw));
+      }
+    } catch (e) { console.error("Saved data unreadable:", e); }
     return migrateOld() || seed();
   }
   let state = load();
@@ -58,6 +74,10 @@ const Store = (() => {
   }
   const sorted = a => a.slice().sort((x, y) => (x.time && y.time ? x.time.localeCompare(y.time) : x.time ? -1 : y.time ? 1 : x.order - y.order));
   const active = (t, date) => t.days[parseISO(date).getDay()];
+  const allCats = () => DEFAULT_CATS.concat(state.categories.custom);
+  const canonCat = n => allCats().find(c => sameCat(c, n)) || null;
+  const ensureCat = n => { n = String(n || "").trim().slice(0, 30); if (!n) return "General"; const c = canonCat(n); if (c) return c; state.categories.custom.push(n); return n; };
+  const snapshot = key => { try { localStorage.setItem(key, localStorage.getItem(KEY) || JSON.stringify(state)); } catch (e) { console.warn("Could not store safety copy:", e); } };
 
   return {
     iso, parseISO, uid,
@@ -78,7 +98,7 @@ const Store = (() => {
       const name = (t.name || "").trim(); if (!name) throw new Error("Please enter a task name.");
       if (!t.days.some(Boolean)) throw new Error("Pick at least one day.");
       if (t.remind && !t.time) throw new Error("Set a time to use a reminder.");
-      const clean = { name: name.slice(0, 80), time: t.time || "", category: (t.category || "General").trim().slice(0, 30) || "General", days: t.days.map(x => (x ? 1 : 0)), notes: (t.notes || "").trim().slice(0, 300), remind: !!t.remind };
+      const clean = { name: name.slice(0, 80), time: t.time || "", category: ensureCat(t.category), days: t.days.map(x => (x ? 1 : 0)), notes: (t.notes || "").trim().slice(0, 300), remind: !!t.remind };
       if (t.id) Object.assign(state.tasks.find(x => x.id === t.id), clean);
       else state.tasks.push(Object.assign({ id: uid(), order: state.tasks.length }, clean));
       save();
@@ -93,11 +113,31 @@ const Store = (() => {
       const have = new Set(state.tasks.map(t => t.name.toLowerCase())); let n = 0;
       list.forEach(t => { const k = t.name.toLowerCase(); if (have.has(k)) return; have.add(k); n++;
         state.tasks.push({ id: uid(), order: state.tasks.length, name: t.name, time: t.time || "", category: t.category || "General", days: (t.days || [1,1,1,1,1,1,1]).slice(), notes: t.notes || "" }); });
+      state.tasks.forEach(t => ensureCat(t.category));
       save(); return n;
+    },
+    categories: allCats, defaultCategories: () => DEFAULT_CATS.slice(), isDefaultCat: n => DEFAULT_CATS.some(c => sameCat(c, n)), canonCat,
+    categoryCount: n => state.tasks.filter(t => sameCat(t.category, n)).length,
+    addCategory(name) {
+      name = String(name || "").trim().slice(0, 30); if (!name) throw new Error("Please enter a category name.");
+      if (canonCat(name)) throw new Error(`"${canonCat(name)}" already exists.`);
+      state.categories.custom.push(name); save(); return name;
+    },
+    renameCategory(oldName, newName) {
+      const i = state.categories.custom.findIndex(c => sameCat(c, oldName)); if (i < 0) throw new Error("Only your own categories can be renamed.");
+      newName = String(newName || "").trim().slice(0, 30); if (!newName) throw new Error("Please enter a category name.");
+      if (!sameCat(oldName, newName) && canonCat(newName)) throw new Error(`"${canonCat(newName)}" already exists.`);
+      const old = state.categories.custom[i]; state.categories.custom[i] = newName;
+      state.tasks.forEach(t => { if (sameCat(t.category, old)) t.category = newName; }); save();
+    },
+    deleteCategory(name) {
+      const i = state.categories.custom.findIndex(c => sameCat(c, name)); if (i < 0) throw new Error("Only your own categories can be deleted.");
+      const old = state.categories.custom[i]; let moved = 0; state.categories.custom.splice(i, 1);
+      state.tasks.forEach(t => { if (sameCat(t.category, old)) { t.category = "General"; moved++; } }); save(); return moved;
     },
     setSettings(p) { Object.assign(state.settings, p); save(); },
     exportJSON: () => JSON.stringify(Object.assign({ exportedAt: new Date().toISOString() }, state), null, 2),
-    importJSON(text) { let o; try { o = JSON.parse(text); } catch { throw new Error("That file is not valid JSON."); } state = validate(o); undoStack.length = 0; save(); },
-    resetAll() { state = seed(); undoStack.length = 0; save(); },
+    importJSON(text) { let o; try { o = JSON.parse(text); } catch { throw new Error("That file is not valid JSON."); } const next = validate(o); snapshot(SNAP_RESTORE); state = next; undoStack.length = 0; save(); },
+    resetAll() { snapshot(SNAP_RESET); state = seed(); undoStack.length = 0; save(); },
   };
 })();
